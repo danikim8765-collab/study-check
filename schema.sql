@@ -43,3 +43,27 @@ CREATE TABLE IF NOT EXISTS login_fails (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS login_fails_at ON login_fails (at);
+
+-- 수분감 O/△/X 기록 (학생이 직접 남김. 부모님 체크·보상과는 따로)
+-- 서버가 처음 쓸 때 자동으로 만들기도 한다 (functions/api/[[route]].js 의 OX_SCHEMA)
+CREATE TABLE IF NOT EXISTS ox_steps (
+  book TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  step INTEGER NOT NULL,         -- 1 | 2
+  count INTEGER NOT NULL,        -- 문제 수
+  start INTEGER NOT NULL,        -- 시작 번호
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (book, unit, step)
+);
+
+CREATE TABLE IF NOT EXISTS ox_marks (
+  book TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  step INTEGER NOT NULL,
+  num INTEGER NOT NULL,          -- 문제 번호
+  round INTEGER NOT NULL,        -- 0 = 처음 푼 결과, 1부터 = 다시 본 결과
+  result TEXT NOT NULL,          -- O | T(△) | X
+  date TEXT NOT NULL,            -- 푼 날 YYYY-MM-DD
+  at INTEGER NOT NULL,
+  PRIMARY KEY (book, unit, step, num, round)
+);

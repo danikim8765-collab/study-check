@@ -14,7 +14,7 @@
     <button id="roleBtn" class="role" type="button">학생 화면</button>
   </header>
 
-  <section class="total" aria-live="polite">
+  <section id="totalBox" class="total" aria-live="polite">
     <div class="total-label">지금까지 쌓인 금액</div>
     <div id="totalAmount" class="total-amount">–</div>
     <div id="totalSub" class="total-sub"></div>
@@ -47,6 +47,10 @@
       <p id="historyNote" class="note"></p>
     </section>
 
+    <section id="view-ox" class="view" hidden>
+      <div id="oxArea"></div>
+    </section>
+
     <section id="view-plan" class="view" hidden>
       <div id="planArea"></div>
     </section>
@@ -55,6 +59,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab" data-view="day" type="button">할 일</button>
     <button class="tab" data-view="history" type="button">기록</button>
+    <button class="tab" data-view="ox" type="button">오답</button>
     <button class="tab" data-view="plan" type="button"><span id="planTabLabel">계획</span><span id="planBadge" class="badge" hidden></span></button>
   </nav>
 

@@ -35,9 +35,16 @@ for (let i = 0; ; i++) {
 }
 const URL_ = `${BASE}?poll=1000`;
 
+// 수분감 목차는 아직 없으니 테스트용 단원을 넣어서 띄운다
+const { readFileSync } = await import('node:fs');
+const booksJs = readFileSync(path.join(ROOT, 'public/books.js'), 'utf8')
+  .replace("short: '대수', match: ['대수'], units: []", "short: '대수', match: ['대수'], units: [{ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' }]");
+assert.ok(booksJs.includes("'a1'"), '테스트용 단원을 못 넣었어요');
+
 const browser = await chromium.launch();
 async function phone() {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: Number(process.env.DPR || 1), locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+  await ctx.route('**/books.js', (r) => r.fulfill({ contentType: 'text/javascript', body: booksJs }));
   const page = await ctx.newPage();
   await page.clock.setFixedTime(new Date(NOW));
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
@@ -111,11 +118,11 @@ try {
 
   // 7. 학생 화면에 오늘(1/6) 할 일이 자동으로 뜸, 체크 버튼 없음
   await kid.click('.tab[data-view=day]');
-  await kid.waitForSelector('#taskList li.task');
+  await kid.waitForSelector('#taskList .task');
   assert.match(await kid.textContent('#dayLabel'), /1월 6일 \(수\)/);
   assert.equal(await kid.locator('#taskList button').count(), 0);
   assert.match(await kid.textContent('#dayNote'), /부모님만/);
-  await kid.click('#taskList li.task >> nth=0', { force: true });
+  await kid.click('#taskList .task >> nth=0', { force: true });
   assert.match(await kid.textContent('#dayResult'), /0\/2/);
   step('학생: 오늘 할 일 표시, 누를 수 없음');
 
@@ -221,7 +228,7 @@ try {
   // 거절됐으니 진도표 그대로
   await kid.click('.tab[data-view=day]');
   await kid.click('#goYesterday');
-  assert.equal(await kid.locator('#taskList li.task').count(), 2);
+  assert.equal(await kid.locator('#taskList .task').count(), 2);
 
   // 13. 다시 요청 → 승인 → 1/7 생김, 1/5는 1/1 = 100%
   await kid.click('.tab[data-view=plan]');
@@ -267,6 +274,137 @@ try {
   assert.equal(codes.filter((c) => c === 401).length, 9); // 앞에서 1번 틀렸으니 9번 더
   assert.equal(codes.at(-1), 429);
   step('학생: 비밀번호 계속 틀리면 1시간 잠김');
+
+  // ---------------- 수분감 O/△/X ----------------
+
+  // 18. 1/6 할 일에 수분감 항목 추가 (요청 → 승인)
+  await kid.click('.tab[data-view=plan]');
+  await kid.click('text=날짜 골라서 고치기');
+  await kid.fill('#planArea input[type=date]', '2027-01-06');
+  await kid.dispatchEvent('#planArea input[type=date]', 'change');
+  await kid.waitForSelector('text=1월 6일 (수) 할 일');
+  await kid.click('text=+ 항목 추가');
+  await kid.fill('.edit-row >> nth=2 >> input >> nth=0', '수학');
+  await kid.fill('.edit-row >> nth=2 >> input >> nth=1', '수분감 대수 지수와 로그 STEP 1');
+  await kid.click('text=이 날짜 변경 담기');
+  await kid.click('text=승인 요청 보내기');
+  await mom.click('.tab[data-view=plan]');
+  await mom.waitForSelector('.req.pending');
+  await mom.click('.req.pending button.good');
+  await mom.click('text=한 번 더 누르면 승인');
+  await mom.waitForFunction(() => !document.querySelector('.req.pending'));
+  const checksBefore = await kid.evaluate(() => fetch('api/state').then((r) => r.json()).then((s) => JSON.stringify(s.checks)));
+
+  // 19. 학생: 할 일의 수분감 항목에서 바로 O/X 기록으로
+  await kid.click('.tab[data-view=day]');
+  await kid.click('#goToday');
+  await kid.waitForSelector('.ox-taskbtn');
+  assert.equal(await kid.locator('.ox-taskbtn').count(), 1); // 수분감 항목에만
+  assert.match(await kid.textContent('.ox-taskline'), /기록한 문제 없음/);
+  await shot(kid, '09-kid-task-ox');
+  await kid.click('.ox-taskbtn');
+  await kid.waitForSelector('.ox-home');
+  assert.equal(await kid.isVisible('#totalBox'), false); // 용돈 카드는 안 보임
+  assert.match(await kid.textContent('.ox-banner'), /1월 6일 \(수\) 할 일에서 왔어요/);
+  assert.match(await kid.textContent('.ox-seg .on'), /대수/);
+  await kid.click('.ox-row:has-text("지수와 로그")');
+  await kid.waitForSelector('.ox-unit');
+  assert.match(await kid.textContent('.ox-date'), /1월 6일/);
+  step('학생: 할 일의 수분감 항목 → 단원 기록 화면');
+
+  // 20. STEP 1 문제 수 → 번호 칸 → ✕ △ 찍고, 10번까지 빈칸 ○
+  await kid.fill('.ox-card:has-text("STEP 1") .ox-count input', '12');
+  await kid.press('.ox-card:has-text("STEP 1") .ox-count input', 'Enter');
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-card:first-of-type .ox-cell, .ox-grid .ox-cell').length === 12);
+  const cell = (n) => `.ox-cell[data-num="${n}"]`;
+  await kid.click(cell(3));                       // 기본 표시는 ✕
+  await kid.click(cell(7));
+  await kid.click('.ox-brush.b-T');
+  await kid.click(cell(5));
+  await kid.click('.ox-brush.b-X');
+  await kid.click(cell(9));
+  await kid.click(cell(9));                       // 같은 표시 한 번 더 → 지워짐
+  assert.match(await kid.getAttribute(cell(9), 'class'), /r-none/);
+  await kid.fill('.ox-fill input', '10');
+  await kid.press('.ox-fill input', 'Enter');
+  await kid.click('text=빈칸 ○로 채우기');
+  await kid.waitForSelector('.ox-save.ok');
+  const classes = await kid.$$eval('.ox-cell', (els) => els.map((e) => e.className.match(/r-(\w+)/)[1]).join(''));
+  assert.equal(classes, 'OOXOTOXOOOnonenone'.replace(/none/g, 'none'));
+  assert.match(await kid.textContent('.ox-card:has-text("STEP 1") .ox-mini'), /10\/12 · ✕ 2 · △ 1 · ○ 7/);
+  await shot(kid, '10-kid-unit');
+  step('학생: 문제 수 입력 → 번호 칸 → ✕△○ 찍기, 빈칸 ○ 채우기, 자동 저장');
+
+  // 21. 학생 화면을 새로 열어도 그대로 (서버에 저장됨), 부모님 체크는 그대로
+  await kid.reload();
+  await kid.waitForSelector('#loading', { state: 'hidden' });
+  await kid.click('.tab[data-view=ox]');
+  await kid.waitForSelector('.ox-home');
+  assert.match(await kid.textContent('.ox-stats'), /10.*7.*1.*2/);
+  await shot(kid, '11-kid-ox-home');
+  const checksAfter = await kid.evaluate(() => fetch('api/state').then((r) => r.json()).then((s) => JSON.stringify(s.checks)));
+  assert.equal(checksAfter, checksBefore);
+  step('학생: 새로고침해도 기록 유지, 부모님 체크에는 영향 없음');
+
+  // 22. 부모님: 할 일 카드에 그날 푼 문제 수, 오답 탭은 볼 수만
+  await mom.click('.tab[data-view=day]');
+  await mom.click('#goToday');
+  await mom.waitForFunction(() => /이날 푼 문제 10 · ✕ 2 · △ 1/.test(document.querySelector('#taskList').textContent));
+  assert.equal(await mom.locator('.ox-taskbtn').count(), 0);
+  await shot(mom, '12-mom-task-ox');
+  await mom.click('.tab[data-view=ox]');
+  await mom.click('.ox-row:has-text("지수와 로그")');
+  await mom.waitForSelector('.ox-unit');
+  assert.equal(await mom.locator('button.ox-cell').count(), 0);
+  assert.equal(await mom.locator('.ox-brushbar').count(), 0);
+  assert.equal(await mom.locator('div.ox-cell').count(), 12);
+  assert.match(await mom.textContent('.ox-unit'), /볼 수만/);
+  const momPost = await mom.evaluate(async () => {
+    const token = localStorage.getItem('studycheck.parentToken');
+    return fetch('api/ox', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ changes: [{ t: 'mark', book: 'algebra', unit: 'a1', step: 1, num: 1, round: 0, res: 'X', date: '2027-01-06' }] }) }).then((r) => r.status);
+  });
+  assert.equal(momPost, 403);
+  step('부모님: 그날 푼 문제·틀린 수 확인, O/X는 볼 수만 (서버도 거부)');
+
+  // 23. 서버: 미래 날짜·이상한 값 거부, 학생이 O/X API로 부모님 체크는 못 함
+  const bad = await kid.evaluate(async () => {
+    const post = (changes) => fetch('api/ox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ changes }) }).then((r) => r.status);
+    const m = { t: 'mark', book: 'algebra', unit: 'a1', step: 1, num: 11, round: 0, res: 'X', date: '2027-01-06' };
+    return [
+      await post([{ ...m, date: '2027-01-07' }]),
+      await post([{ ...m, res: 'Z' }]),
+      await post([{ ...m, book: 'nope' }]),
+      await post([{ t: 'check', date: '2027-01-06', taskId: 'x' }]),
+    ];
+  });
+  assert.deepEqual(bad, [400, 400, 400, 400]);
+  step('서버: 잘못된 O/X 기록 거부');
+
+  // 24. 다시 볼 문제: ✕·△ 3개 → 3번 ○ → 빠짐 → 되돌리기 → 다시 ○
+  await kid.click('.ox-row:has-text("다시 볼 문제")');
+  await kid.waitForSelector('.ox-review');
+  assert.equal(await kid.locator('.ox-rv').count(), 3);
+  await shot(kid, '13-kid-review');
+  await kid.click('.ox-rv:has-text("3번") .ox-pick.p-O');
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-rv').length === 2);
+  await kid.click('.toast-act');
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-rv').length === 3);
+  await kid.click('.ox-rv:has-text("3번") .ox-pick.p-O');
+  await kid.click('.ox-rv:has-text("7번") .ox-pick.p-T');  // △는 남음
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-rv').length === 2);
+  assert.match(await kid.textContent('.ox-rv:has-text("7번") .ox-hist'), /✕ 1\/6.*→.*△ 1\/6/);
+  await kid.waitForSelector('.ox-save.ok');
+  assert.match(await kid.textContent('.ox-review'), /다시 본 2문제 중 1문제를 맞혔어요/);
+  step('학생: 다시 볼 문제 → 다시 본 결과 기록, 되돌리기');
+
+  // 25. 날짜별 기록 (부모님 폰에도 반영)
+  await kid.click('.ox-back');
+  await kid.click('.ox-row:has-text("날짜별 기록")');
+  assert.match(await kid.textContent('.ox-day'), /1\/6 \(수\).*10문제.*✕ 2.*△ 1.*70%/);
+  await mom.click('.ox-back');
+  await mom.waitForFunction(() => /다시 볼 문제.*2문제/.test(document.querySelector('.ox-home').textContent));
+  step('날짜별 기록, 부모님 폰에 실시간 반영');
 
   console.log('\nE2E 모두 통과');
 } finally {

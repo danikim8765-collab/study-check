@@ -1,4 +1,5 @@
 import * as L from './logic.js';
+import { createOx } from './ox-ui.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,9 +20,15 @@ function h(tag, props, ...kids) {
   return el;
 }
 
-function toast(msg, ms = 2600) {
+function toast(msg, ms = 2600, action = null) {
   const t = $('toast');
   t.textContent = msg;
+  if (action) {
+    t.append(h('button', {
+      type: 'button', class: 'toast-act',
+      onclick: () => { t.hidden = true; action.fn(); },
+    }, action.label));
+  }
   t.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { t.hidden = true; }, ms);
@@ -109,6 +116,7 @@ function refresh() {
       state.checks = data.checks || {};
       state.parentSetAt = data.parentSetAt;
       state.requests = data.requests || [];
+      ox.setRaw(data.ox);
       if (state.isParent && !data.isParent && getToken()) setToken(''); // 세션이 끊김
       state.isParent = data.isParent;
       state.loaded = true;
@@ -155,12 +163,34 @@ function render({ keepPlan = false } = {}) {
   renderTotal();
   renderDay();
   renderHistory();
+  renderOx();
   // 계획 탭에서 입력 중일 때는 다시 그리지 않는다 (입력 내용이 날아가지 않게)
   const typing = document.activeElement && $('planArea').contains(document.activeElement)
     && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if (!keepPlan && !typing) renderPlan();
   else if (typing) renderPlan.dirty = true;
   renderTabs();
+}
+
+// ---------------- 수분감 O/X (부모님 체크와 별개) ----------------
+
+const ox = createOx({
+  h, api, toast,
+  isParent: () => state.isParent,
+  today: () => state.today,
+  rerender: () => render({ keepPlan: true }),
+  refresh: () => { lastStateJson = ''; return refresh(); },
+  bump: () => { mutationSeq++; },
+  goDay: (date) => { state.date = date; setView('day'); },
+  openTab: () => setView('ox', { keepOxContext: true }),
+});
+
+function renderOx() {
+  const area = $('oxArea');
+  const a = document.activeElement;
+  if (a && area.contains(a) && a.tagName === 'INPUT') { renderOx.dirty = true; return; } // 입력 중에는 그대로 둔다
+  renderOx.dirty = false;
+  ox.render(area);
 }
 
 function defaultDate() {
@@ -266,7 +296,8 @@ function renderDay() {
       h('span', { class: 'box', 'aria-hidden': 'true' }, '✓'),
       h('span', { class: 'body' },
         t.s ? h('span', { class: 'subj' }, t.s) : null,
-        h('span', { class: 'text' }, t.t)),
+        h('span', { class: 'text' }, t.t),
+        ox.taskLine(t, date, { asText: parent })), // 부모님 화면은 카드 전체가 체크 버튼이라 글만
       h('span', { class: 'time' }, done ? checkTimeLabel(date, dayChecks[t.id]) : ''),
     ];
     const cls = `task${done ? ' done' : ''}`;
@@ -276,7 +307,8 @@ function renderDay() {
         onclick: (e) => toggleCheck(date, t.id, !done, e.currentTarget),
       }, inner)));
     } else {
-      list.append(h('li', { class: cls, 'aria-checked': done ? 'true' : 'false', role: 'checkbox', 'aria-disabled': 'true' }, inner));
+      list.append(h('li', null,
+        h('div', { class: cls, 'aria-checked': done ? 'true' : 'false', 'aria-label': `${t.s ? `${t.s} ` : ''}${t.t}: ${done ? '체크됨' : '체크 안 됨'} (체크는 부모님만)` }, inner)));
     }
   }
 
@@ -348,13 +380,15 @@ function renderTabs() {
     t.classList.toggle('on', on);
     t.setAttribute('aria-selected', on ? 'true' : 'false');
   }
-  for (const v of ['day', 'history', 'plan']) $(`view-${v}`).hidden = v !== state.view;
+  for (const v of ['day', 'history', 'ox', 'plan']) $(`view-${v}`).hidden = v !== state.view;
+  $('totalBox').hidden = state.view === 'ox'; // 수분감 기록은 용돈과 별개
   const n = pendingRequests().length;
   $('planBadge').hidden = n === 0;
   $('planBadge').textContent = String(n);
 }
 
-function setView(v) {
+function setView(v, { keepOxContext = false } = {}) {
+  if (!keepOxContext) ox.leaveFrom();
   state.view = v;
   render();
   window.scrollTo(0, 0);
@@ -822,6 +856,11 @@ $('nextDay').addEventListener('click', () => { state.date = L.addDays(state.date
 $('goToday').addEventListener('click', () => { state.date = state.today; render({ keepPlan: true }); });
 $('goYesterday').addEventListener('click', () => { state.date = L.addDays(state.today, -1); render({ keepPlan: true }); });
 for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => setView(t.dataset.view));
+$('oxArea').addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (renderOx.dirty && !$('oxArea').contains(document.activeElement)) renderOx();
+  }, 0);
+});
 $('planArea').addEventListener('focusout', () => {
   setTimeout(() => {
     if (renderPlan.dirty && !$('planArea').contains(document.activeElement)) renderPlan();

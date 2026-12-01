@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/logic.test.mjs && npm run test:e2e",
+    "test": "node --test tests/logic.test.mjs tests/ox.test.mjs && npm run test:e2e",
     "test:e2e": "node tests/e2e.mjs",
     "dev": "wrangler d1 execute study-check --local --file schema.sql && wrangler pages dev",
     "deploy": "wrangler pages deploy"

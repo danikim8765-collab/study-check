@@ -2,9 +2,11 @@
 //
 // 누구나:   GET  /api/state, POST /api/requests, POST /api/requests/:id/cancel
 // 부모님만: POST /api/check, POST /api/requests/:id/decide, POST /api/parent/logout
+// 학생만:   POST /api/ox (수분감 O/△/X 기록. 부모님 모드에서는 볼 수만 있음)
 // 로그인:   POST /api/parent/setup (한 번만), POST /api/parent/login
 
 import { todayKST, applyRequest, newId } from '../../public/logic.js';
+import { bookById, ID_RE, RESULTS, MAX_COUNT } from '../../public/ox.js';
 
 const MAX_BODY = 400_000;
 const FAIL_LIMIT_PER_IP = 10;   // 한 시간에 IP당 비밀번호 틀림 허용 횟수
@@ -105,15 +107,33 @@ function cleanDays(days, { allowEmptyDays }) {
   return out;
 }
 
+// ---------- 수분감 기록 표 (없으면 만든다: 이미 배포된 DB에 따로 손대지 않아도 되게) ----------
+
+const OX_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS ox_steps (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
+    count INTEGER NOT NULL, start INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (book, unit, step))`,
+  `CREATE TABLE IF NOT EXISTS ox_marks (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
+    num INTEGER NOT NULL, round INTEGER NOT NULL, result TEXT NOT NULL, date TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY (book, unit, step, num, round))`,
+];
+let oxReady = null;
+function ensureOx(env) {
+  oxReady ||= env.DB.batch(OX_SCHEMA.map((q) => env.DB.prepare(q))).catch((e) => { oxReady = null; throw e; });
+  return oxReady;
+}
+
 // ---------- 처리 ----------
 
 async function getState(env, request) {
-  const [planRow, checkRows, parentRow, reqRows, parent] = await Promise.all([
+  await ensureOx(env);
+  const [planRow, checkRows, parentRow, reqRows, parent, oxSteps, oxMarks] = await Promise.all([
     env.DB.prepare('SELECT days, updated_at FROM plan WHERE id = 1').first(),
     env.DB.prepare('SELECT date, task_id, checked_at FROM checks').all(),
     env.DB.prepare('SELECT created_at FROM parent WHERE id = 1').first(),
     env.DB.prepare('SELECT * FROM requests ORDER BY created_at DESC LIMIT 60').all(),
     isParent(env, request),
+    env.DB.prepare('SELECT book, unit, step, count, start FROM ox_steps').raw(),
+    env.DB.prepare('SELECT book, unit, step, num, round, result, date, at FROM ox_marks').raw(),
   ]);
   const checks = {};
   for (const r of checkRows.results) (checks[r.date] ||= {})[r.task_id] = r.checked_at;
@@ -126,6 +146,7 @@ async function getState(env, request) {
       id: r.id, kind: r.kind, days: JSON.parse(r.days), note: r.note, status: r.status,
       createdAt: r.created_at, decidedAt: r.decided_at,
     })),
+    ox: { steps: oxSteps, marks: oxMarks },
     isParent: parent,
     today: today(env),
   });
@@ -243,6 +264,58 @@ async function cancelRequest(env, request, id) {
   return json({ ok: true });
 }
 
+/**
+ * 수분감 기록 저장. 여러 변경을 한 번에 받는다.
+ *   { t: 'step', book, unit, step, count, start }
+ *   { t: 'mark', book, unit, step, num, round, res: 'O'|'T'|'X'|null(지우기), date }
+ * 부모님 체크(checks)와는 다른 표에만 쓴다.
+ */
+async function saveOx(env, request) {
+  if (await isParent(env, request)) {
+    fail(403, 'parent_ox', 'O/X 기록은 학생 화면에서 해요. 부모님 모드에서는 볼 수만 있어요.');
+  }
+  const { changes } = await readJson(request);
+  if (!Array.isArray(changes) || changes.length === 0 || changes.length > 600) fail(400, 'bad_ox', '잘못된 요청이에요.');
+  await ensureOx(env);
+  const now = Date.now();
+  const t = today(env);
+  const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  const stmts = [];
+  for (const c of changes) {
+    const ok = c && bookById(c.book) && typeof c.unit === 'string' && ID_RE.test(c.unit) && (c.step === 1 || c.step === 2);
+    if (!ok) fail(400, 'bad_ox', '잘못된 요청이에요.');
+    if (c.t === 'step') {
+      if (!int(c.count, 0, MAX_COUNT) || !int(c.start, 1, 9999)) fail(400, 'bad_ox', `문제 수는 0~${MAX_COUNT} 사이로 적어 주세요.`);
+      stmts.push(env.DB.prepare(
+        `INSERT INTO ox_steps (book, unit, step, count, start, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(book, unit, step) DO UPDATE SET count = excluded.count, start = excluded.start, updated_at = excluded.updated_at`,
+      ).bind(c.book, c.unit, c.step, c.count, c.start, now));
+    } else if (c.t === 'mark') {
+      if (!int(c.num, 1, 9999 + MAX_COUNT) || !int(c.round, 0, 99)) fail(400, 'bad_ox', '잘못된 요청이에요.');
+      const key = [c.book, c.unit, c.step, c.num];
+      if (c.res === null) {
+        stmts.push(c.round === 0
+          ? env.DB.prepare('DELETE FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ?').bind(...key)
+          : env.DB.prepare('DELETE FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = ?').bind(...key, c.round));
+        continue;
+      }
+      if (!RESULTS.includes(c.res)) fail(400, 'bad_ox', '잘못된 요청이에요.');
+      if (typeof c.date !== 'string' || !DATE_RE.test(c.date)) fail(400, 'bad_ox', '날짜가 잘못됐어요.');
+      if (c.date > t) fail(400, 'future', '아직 오지 않은 날로는 기록할 수 없어요.');
+      // 다시 본 결과(round 1~)는 처음 푼 기록이 있을 때만 남는다
+      stmts.push(env.DB.prepare(
+        `INSERT OR REPLACE INTO ox_marks (book, unit, step, num, round, result, date, at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE ? = 0 OR EXISTS (SELECT 1 FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = 0)`,
+      ).bind(...key, c.round, c.res, c.date, now, c.round, ...key));
+    } else {
+      fail(400, 'bad_ox', '잘못된 요청이에요.');
+    }
+  }
+  await env.DB.batch(stmts);
+  return json({ ok: true });
+}
+
 // ---------- 라우터 ----------
 
 export async function onRequest({ request, env }) {
@@ -256,6 +329,7 @@ export async function onRequest({ request, env }) {
       if (path === 'parent/logout') return await parentLogout(env, request);
       if (path === 'check') return await setCheck(env, request);
       if (path === 'requests') return await createRequest(env, request);
+      if (path === 'ox') return await saveOx(env, request);
       let m = path.match(/^requests\/([A-Za-z0-9]+)\/decide$/);
       if (m) return await decideRequest(env, request, m[1]);
       m = path.match(/^requests\/([A-Za-z0-9]+)\/cancel$/);
