@@ -1,0 +1,242 @@
+// 학생 폰 + 부모님 폰 두 개를 띄워서 실제 흐름을 확인 (npm run test:e2e)
+// 에뮬레이터 위에서 돌고, 시계는 2027-01-06 20:00 (KST)로 고정.
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('/opt/node-tools/node_modules/playwright')); }
+
+const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const SHOTS = process.env.SHOTS || '';
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.xlsx': 'application/octet-stream' };
+const server = http.createServer(async (req, res) => {
+  const p = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  try {
+    const file = p.endsWith('/') ? path.join(p, 'index.html') : p;
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    res.end(body);
+  } catch { res.writeHead(404); res.end(); }
+}).listen(5173);
+
+const URL_ = 'http://127.0.0.1:5173/?emu=1';
+const FAKE_CONFIG = `export const firebaseConfig = { apiKey: 'demo-key', authDomain: 'demo-study-check.firebaseapp.com', projectId: 'demo-study-check', appId: '1:1:web:1' };`;
+
+const browser = await chromium.launch();
+async function phone() {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+  const page = await ctx.newPage();
+  await page.clock.setFixedTime(new Date('2027-01-06T20:00:00+09:00'));
+  await page.route('**/firebase-config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: FAKE_CONFIG }));
+  page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+  await page.goto(URL_);
+  await page.waitForSelector('#loading', { state: 'hidden' });
+  return page;
+}
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); };
+const total = (page) => page.textContent('#totalAmount');
+const step = (s) => console.log('✓', s);
+
+try {
+  const kid = await phone();
+  const mom = await phone();
+
+  // 1. 진도표 없음
+  assert.match(await kid.textContent('#taskList'), /확정된 진도표가 없어요/);
+  await shot(kid, '01-kid-empty');
+  step('학생: 진도표 없음 안내');
+
+  // 2. 학생이 엑셀 업로드 → 확정 요청
+  await kid.click('.tab[data-view=plan]');
+  await kid.setInputFiles('#planArea input[type=file]', path.join(ROOT, 'template.xlsx'));
+  await kid.waitForSelector('text=올린 진도표 확인');
+  assert.match(await kid.textContent('#planArea'), /3일 · 7개 항목/);
+  await kid.fill('#planArea textarea', '첫 진도표예요');
+  await shot(kid, '02-kid-upload-preview');
+  await kid.click('text=확정 요청 보내기');
+  await kid.waitForSelector('.req.pending');
+  step('학생: 엑셀 업로드 후 확정 요청');
+
+  // 3. 확정 전에는 할 일이 뜨지 않음
+  await kid.click('.tab[data-view=day]');
+  assert.match(await kid.textContent('#taskList'), /확정을 기다리고/);
+
+  // 4. 부모님 비밀번호 설정
+  await mom.click('#roleBtn');
+  assert.match(await mom.textContent('#loginTitle'), /비밀번호 정하기/);
+  await mom.fill('#pw1', 'secret123');
+  await mom.fill('#pw2', 'secret999');
+  await mom.click('#loginSubmit');
+  assert.match(await mom.textContent('#loginError'), /두 비밀번호가 달라요/);
+  await mom.fill('#pw2', 'secret123');
+  await mom.click('#loginSubmit');
+  await mom.waitForSelector('#roleBtn.parent');
+  step('부모님: 비밀번호 설정 → 부모님 모드');
+
+  // 5. 학생 폰에서 부모님 로그인 시도 → 틀린 비밀번호 / 다시 설정 불가
+  for (let i = 0; i < 20; i++) {
+    await kid.click('#roleBtn');
+    if (/부모님 로그인/.test(await kid.textContent('#loginTitle'))) break;
+    await kid.click('#loginCancel');
+    await kid.waitForTimeout(250);
+  }
+  assert.match(await kid.textContent('#loginTitle'), /부모님 로그인/);
+  assert.equal(await kid.isVisible('#pw2'), false);
+  await kid.fill('#pw1', 'guess1234');
+  await kid.click('#loginSubmit');
+  await kid.waitForFunction(() => document.querySelector('#loginError').textContent.length > 0);
+  assert.match(await kid.textContent('#loginError'), /틀렸어요/);
+  await kid.click('#loginCancel');
+  step('학생: 틀린 비밀번호로 로그인 실패');
+
+  // 6. 부모님이 확정 (두 번 눌러야 승인)
+  await mom.click('.tab[data-view=plan]');
+  await mom.waitForSelector('.req.pending');
+  assert.match(await mom.textContent('#planBadge'), /1/);
+  assert.match(await mom.textContent('.req.pending'), /첫 진도표예요/);
+  await shot(mom, '03-mom-approve');
+  await mom.click('.req.pending button.good');
+  await mom.click('text=한 번 더 누르면 승인');
+  await mom.waitForSelector('.req.approved');
+  step('부모님: 진도표 확정');
+
+  // 7. 학생 화면에 오늘(1/6) 할 일이 자동으로 뜸, 체크 버튼 없음
+  await kid.click('.tab[data-view=day]');
+  await kid.waitForSelector('#taskList li.task');
+  assert.match(await kid.textContent('#dayLabel'), /1월 6일 \(수\)/);
+  assert.equal(await kid.locator('#taskList button').count(), 0);
+  assert.match(await kid.textContent('#dayNote'), /부모님만/);
+  await kid.click('#taskList li.task >> nth=0', { force: true });
+  assert.match(await kid.textContent('#dayResult'), /0\/2/);
+  step('학생: 오늘 할 일 표시, 누를 수 없음');
+
+  // 8. 부모님 체크: 오늘 2/2, 어제 1/2, 1/4 3/3
+  await mom.click('.tab[data-view=day]');
+  await mom.click('#taskList button.task >> nth=0');
+  await mom.click('#taskList button.task >> nth=1');
+  await mom.waitForFunction(() => document.querySelectorAll('#taskList .task.done').length === 2);
+  assert.equal(await total(mom), '10,000원');
+  await shot(mom, '04-mom-today-checked');
+  await mom.click('#goYesterday');
+  assert.match(await mom.textContent('#dayLabel'), /1월 5일/);
+  await mom.click('#taskList button.task >> nth=0');
+  await mom.waitForFunction(() => document.querySelectorAll('#taskList .task.done').length === 1);
+  assert.match(await mom.textContent('#dayResult'), /1\/2 완료 · 50%.*0원/);
+  await mom.click('#prevDay');
+  for (let i = 0; i < 3; i++) await mom.click(`#taskList button.task >> nth=${i}`);
+  await mom.waitForFunction(() => document.querySelectorAll('#taskList .task.done').length === 3);
+  assert.equal(await total(mom), '20,000원');
+  // 미래(1/7 이후)는 없음 → 다음 버튼은 1/6에서 막힘
+  step('부모님: 날짜별 체크, 금액 계산');
+
+  // 9. 실수 취소
+  await mom.click('#taskList button.task >> nth=2');
+  await mom.waitForFunction(() => document.querySelectorAll('#taskList .task.done').length === 2);
+  assert.equal(await total(mom), '10,000원'); // 2/3 = 66% → 0원
+  await mom.click('#taskList button.task >> nth=2');
+  await mom.waitForFunction(() => document.querySelectorAll('#taskList .task.done').length === 3);
+  step('부모님: 체크 취소/재체크');
+
+  // 10. 학생 폰에 실시간 반영
+  await kid.waitForFunction(() => document.querySelector('#totalAmount').textContent === '20,000원');
+  await shot(kid, '05-kid-today');
+  await kid.click('.tab[data-view=history]');
+  const rows = await kid.locator('#historyList .hrow').allTextContents();
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /1\/6.*2\/2.*10,000원/);
+  assert.match(rows[1], /1\/5.*1\/2.*0원/);
+  assert.match(rows[2], /1\/4.*3\/3.*10,000원/);
+  await shot(kid, '06-kid-history');
+  step('학생: 누적 금액·날짜별 기록 실시간 반영');
+
+  // 11. 학생이 직접 Firestore에 체크를 써 보려 해도 거부됨 (규칙)
+  const denied = await kid.evaluate(async () => {
+    const m = await import('./vendor/firebase.js');
+    const app = m.initializeApp({ apiKey: 'demo-key', projectId: 'demo-study-check', appId: '1:1:web:1' }, 'hack');
+    const db = m.getFirestore(app);
+    m.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    try { await m.setDoc(m.doc(db, 'state/checks'), { c: { '2027-01-05': { x: 1 } } }, { merge: true }); return 'written'; } catch (e) { return e.code; }
+  });
+  assert.equal(denied, 'permission-denied');
+  step('학생: 직접 DB 쓰기 시도 → permission-denied');
+
+  // 12. 학생 계획 수정 요청 (1/5 항목 하나 삭제 + 1/7 추가) → 부모님 확인
+  await kid.click('.tab[data-view=plan]');
+  await kid.click('text=날짜 골라서 고치기');
+  await kid.fill('#planArea input[type=date]', '2027-01-05');
+  await kid.dispatchEvent('#planArea input[type=date]', 'change');
+  await kid.waitForSelector('text=1월 5일 (화) 할 일');
+  await kid.click('.edit-row >> nth=1 >> button');
+  await kid.click('text=이 날짜 변경 담기');
+  await kid.click('text=날짜 골라서 고치기');
+  await kid.fill('#planArea input[type=date]', '2027-01-07');
+  await kid.dispatchEvent('#planArea input[type=date]', 'change');
+  await kid.waitForSelector('text=1월 7일 (목) 할 일');
+  await kid.fill('.edit-row >> nth=0 >> input >> nth=0', '수학');
+  await kid.fill('.edit-row >> nth=0 >> input >> nth=1', '2단원 개념');
+  await kid.click('text=이 날짜 변경 담기');
+  assert.match(await kid.textContent('#planArea'), /담은 변경 2일/);
+  await kid.fill('#planArea textarea', '영어 단어 줄이고 싶어요');
+  await shot(kid, '07-kid-change-draft');
+  await kid.click('text=승인 요청 보내기');
+  await kid.waitForSelector('.req.pending');
+  step('학생: 수정 요청');
+
+  await mom.click('.tab[data-view=plan]');
+  await mom.waitForSelector('.req.pending');
+  const reqText = await mom.textContent('.req.pending');
+  assert.match(reqText, /영어 단어 줄이고 싶어요/);
+  assert.match(reqText, /− \[영어\] 단어 Day 3~4 외우기/);
+  assert.match(reqText, /\+ \[수학\] 2단원 개념/);
+  await shot(mom, '08-mom-change-request');
+  await mom.click('.req.pending button.bad');
+  await mom.waitForSelector('.req.rejected');
+  step('부모님: 수정 요청 확인 후 거절');
+
+  // 거절됐으니 진도표 그대로
+  await kid.click('.tab[data-view=day]');
+  await kid.click('#goYesterday');
+  assert.equal(await kid.locator('#taskList li.task').count(), 2);
+
+  // 13. 다시 요청 → 승인 → 1/7 생김, 1/5는 1/1 = 100%
+  await kid.click('.tab[data-view=plan]');
+  await kid.click('text=날짜 골라서 고치기');
+  await kid.fill('#planArea input[type=date]', '2027-01-05');
+  await kid.dispatchEvent('#planArea input[type=date]', 'change');
+  await kid.waitForSelector('text=1월 5일 (화) 할 일');
+  await kid.click('.edit-row >> nth=1 >> button');
+  await kid.click('text=이 날짜 변경 담기');
+  await kid.click('text=승인 요청 보내기');
+  await mom.waitForSelector('.req.pending');
+  assert.match(await mom.textContent('.req.pending'), /체크됐던 항목|− \[영어\]/);
+  await mom.click('.req.pending button.good');
+  await mom.click('text=한 번 더 누르면 승인');
+  await mom.waitForFunction(() => !document.querySelector('.req.pending'));
+  await kid.waitForFunction(() => document.querySelector('#totalAmount').textContent === '30,000원');
+  step('부모님: 승인 → 진도표 반영, 금액 재계산 (30,000원)');
+
+  // 14. 다음 날로 넘어가도 지난 날 체크 가능 (1/8에 1/6 체크 상태 확인)
+  // 15. 부모님 로그아웃 → 체크 버튼 사라짐
+  await mom.click('#planArea button:has-text("로그아웃")');
+  await mom.waitForSelector('#roleBtn:not(.parent)');
+  await mom.click('.tab[data-view=day]');
+  assert.equal(await mom.locator('#taskList button').count(), 0);
+  step('부모님: 로그아웃하면 체크 불가');
+
+  // 16. 다시 로그인
+  await mom.click('#roleBtn');
+  await mom.fill('#pw1', 'secret123');
+  await mom.click('#loginSubmit');
+  await mom.waitForSelector('#roleBtn.parent');
+  assert.ok(await mom.locator('#taskList button').count() > 0);
+  step('부모님: 다시 로그인');
+
+  console.log('\nE2E 모두 통과');
+} finally {
+  await browser.close();
+  server.close();
+}

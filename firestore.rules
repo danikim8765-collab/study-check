@@ -1,0 +1,61 @@
+rules_version = '2';
+
+// 공부 체크 앱 보안 규칙
+// - 누구나 읽기 가능 (진도표, 체크, 요청)
+// - 체크·진도표 확정·요청 승인은 부모님 계정만 가능
+// - 학생은 변경 '요청'만 만들 수 있고, 대기 중인 요청을 취소할 수 있음
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function parentDoc() {
+      return /databases/$(database)/documents/meta/parent;
+    }
+
+    function isParent() {
+      return request.auth != null
+        && exists(parentDoc())
+        && get(parentDoc()).data.uid == request.auth.uid;
+    }
+
+    // 부모님 계정 등록: 딱 한 번만 만들 수 있고 이후 수정·삭제 불가
+    match /meta/parent {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // state/plan (확정된 진도표), state/checks (부모님 체크)
+    match /state/{docId} {
+      allow read: if true;
+      allow write: if isParent() && docId in ['plan', 'checks'];
+    }
+
+    match /requests/{reqId} {
+      allow read: if true;
+
+      // 학생(누구나): 대기 상태의 요청 생성
+      allow create: if request.resource.data.keys().hasOnly(['kind', 'days', 'note', 'status', 'createdAt'])
+        && request.resource.data.kind in ['initial', 'change']
+        && request.resource.data.days is map
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 500
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+
+      // 부모님: 승인/거절 (대기 중인 요청만)
+      // 학생: 대기 중인 요청 취소만
+      allow update: if resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt'])
+        && request.resource.data.decidedAt == request.time
+        && (
+          (isParent() && request.resource.data.status in ['approved', 'rejected'])
+          || request.resource.data.status == 'cancelled'
+        );
+
+      allow delete: if false;
+    }
+  }
+}

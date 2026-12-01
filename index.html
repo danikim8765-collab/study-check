@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2f6feb">
+  <title>공부 체크</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f6feb'/%3E%3Cpath d='M17 33l10 10 20-22' fill='none' stroke='white' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">공부 체크</div>
+    <button id="roleBtn" class="role" type="button">학생 화면</button>
+  </header>
+
+  <section class="total" aria-live="polite">
+    <div class="total-label">지금까지 쌓인 금액</div>
+    <div id="totalAmount" class="total-amount">–</div>
+    <div id="totalSub" class="total-sub"></div>
+  </section>
+
+  <main id="main">
+    <div id="loading" class="empty">불러오는 중…</div>
+
+    <section id="view-day" class="view" hidden>
+      <div class="day-nav">
+        <button id="prevDay" class="nav-btn" type="button" aria-label="이전 날">‹</button>
+        <div class="day-title">
+          <div id="dayLabel" class="day-label"></div>
+          <div id="dayTag" class="day-tag"></div>
+        </div>
+        <button id="nextDay" class="nav-btn" type="button" aria-label="다음 날">›</button>
+      </div>
+      <div class="quick">
+        <button id="goYesterday" class="chip" type="button">어제</button>
+        <button id="goToday" class="chip" type="button">오늘</button>
+      </div>
+      <div id="dayResult" class="day-result"></div>
+      <ul id="taskList" class="tasks"></ul>
+      <p id="dayNote" class="note"></p>
+    </section>
+
+    <section id="view-history" class="view" hidden>
+      <div id="historyStats" class="stats"></div>
+      <ul id="historyList" class="history"></ul>
+      <p id="historyNote" class="note"></p>
+    </section>
+
+    <section id="view-plan" class="view" hidden>
+      <div id="planArea"></div>
+    </section>
+  </main>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab" data-view="day" type="button">할 일</button>
+    <button class="tab" data-view="history" type="button">기록</button>
+    <button class="tab" data-view="plan" type="button"><span id="planTabLabel">계획</span><span id="planBadge" class="badge" hidden></span></button>
+  </nav>
+
+  <dialog id="loginDialog" class="sheet">
+    <form id="loginForm" method="dialog">
+      <h2 id="loginTitle">부모님 로그인</h2>
+      <p id="loginDesc" class="muted"></p>
+      <label class="field">비밀번호
+        <input id="pw1" type="password" autocomplete="current-password" inputmode="text" minlength="6" required>
+      </label>
+      <label id="pw2Wrap" class="field" hidden>비밀번호 한 번 더
+        <input id="pw2" type="password" autocomplete="new-password" minlength="6">
+      </label>
+      <p id="loginError" class="error" role="alert"></p>
+      <div class="row-btns">
+        <button type="button" id="loginCancel" class="btn ghost">닫기</button>
+        <button type="submit" id="loginSubmit" class="btn primary">로그인</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
