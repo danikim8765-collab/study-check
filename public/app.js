@@ -172,7 +172,7 @@ function render({ keepPlan = false } = {}) {
   renderTabs();
 }
 
-// ---------------- 수분감 O/X (부모님 체크와 별개) ----------------
+// ---------------- 오답 O/X 기록 (부모님 체크와 별개) ----------------
 
 const ox = createOx({
   h, api, toast,
@@ -188,7 +188,7 @@ const ox = createOx({
 function renderOx() {
   const area = $('oxArea');
   const a = document.activeElement;
-  if (a && area.contains(a) && a.tagName === 'INPUT') { renderOx.dirty = true; return; } // 입력 중에는 그대로 둔다
+  if (a && area.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) { renderOx.dirty = true; return; } // 입력 중에는 그대로 둔다
   renderOx.dirty = false;
   ox.render(area);
 }
@@ -381,7 +381,7 @@ function renderTabs() {
     t.setAttribute('aria-selected', on ? 'true' : 'false');
   }
   for (const v of ['day', 'history', 'ox', 'plan']) $(`view-${v}`).hidden = v !== state.view;
-  $('totalBox').hidden = state.view === 'ox'; // 수분감 기록은 용돈과 별개
+  $('totalBox').hidden = state.view === 'ox'; // 오답 기록은 용돈과 별개
   const n = pendingRequests().length;
   $('planBadge').hidden = n === 0;
   $('planBadge').textContent = String(n);

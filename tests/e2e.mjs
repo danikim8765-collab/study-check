@@ -35,10 +35,11 @@ for (let i = 0; ; i++) {
 }
 const URL_ = `${BASE}?poll=1000`;
 
-// 수분감 목차는 아직 없으니 테스트용 단원을 넣어서 띄운다
+// 기본 책 목차는 아직 없으니 수분감 대수에 테스트용 단원을 넣어서 띄운다
 const { readFileSync } = await import('node:fs');
 const booksJs = readFileSync(path.join(ROOT, 'public/books.js'), 'utf8')
-  .replace("short: '대수', match: ['대수'], units: []", "short: '대수', match: ['대수'], units: [{ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' }]");
+  .replace("match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: []",
+    "match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [{ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' }]");
 assert.ok(booksJs.includes("'a1'"), '테스트용 단원을 못 넣었어요');
 
 const browser = await chromium.launch();
@@ -306,7 +307,9 @@ try {
   await kid.waitForSelector('.ox-home');
   assert.equal(await kid.isVisible('#totalBox'), false); // 용돈 카드는 안 보임
   assert.match(await kid.textContent('.ox-banner'), /1월 6일 \(수\) 할 일에서 왔어요/);
+  assert.match(await kid.textContent('.ox-chip.on'), /수분감/);
   assert.match(await kid.textContent('.ox-seg .on'), /대수/);
+  assert.deepEqual(await kid.locator('.ox-chip:not(.add)').allTextContents(), ['수분감', '뉴런', '시냅스']);
   await kid.click('.ox-row:has-text("지수와 로그")');
   await kid.waitForSelector('.ox-unit');
   assert.match(await kid.textContent('.ox-date'), /1월 6일/);
@@ -362,7 +365,7 @@ try {
   const momPost = await mom.evaluate(async () => {
     const token = localStorage.getItem('studycheck.parentToken');
     return fetch('api/ox', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ changes: [{ t: 'mark', book: 'algebra', unit: 'a1', step: 1, num: 1, round: 0, res: 'X', date: '2027-01-06' }] }) }).then((r) => r.status);
+      body: JSON.stringify({ changes: [{ t: 'mark', book: 'sbg-algebra', unit: 'a1', step: 1, num: 1, round: 0, res: 'X', date: '2027-01-06' }] }) }).then((r) => r.status);
   });
   assert.equal(momPost, 403);
   step('부모님: 그날 푼 문제·틀린 수 확인, O/X는 볼 수만 (서버도 거부)');
@@ -370,15 +373,16 @@ try {
   // 23. 서버: 미래 날짜·이상한 값 거부, 학생이 O/X API로 부모님 체크는 못 함
   const bad = await kid.evaluate(async () => {
     const post = (changes) => fetch('api/ox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ changes }) }).then((r) => r.status);
-    const m = { t: 'mark', book: 'algebra', unit: 'a1', step: 1, num: 11, round: 0, res: 'X', date: '2027-01-06' };
+    const m = { t: 'mark', book: 'sbg-algebra', unit: 'a1', step: 1, num: 11, round: 0, res: 'X', date: '2027-01-06' };
     return [
       await post([{ ...m, date: '2027-01-07' }]),
       await post([{ ...m, res: 'Z' }]),
       await post([{ ...m, book: 'nope' }]),
+      await post([{ ...m, step: 7 }]),
       await post([{ t: 'check', date: '2027-01-06', taskId: 'x' }]),
     ];
   });
-  assert.deepEqual(bad, [400, 400, 400, 400]);
+  assert.deepEqual(bad, [400, 400, 400, 400, 400]);
   step('서버: 잘못된 O/X 기록 거부');
 
   // 24. 다시 볼 문제: ✕·△ 3개 → 3번 ○ → 빠짐 → 되돌리기 → 다시 ○
@@ -405,6 +409,79 @@ try {
   await mom.click('.ox-back');
   await mom.waitForFunction(() => /다시 볼 문제.*2문제/.test(document.querySelector('.ox-home').textContent));
   step('날짜별 기록, 부모님 폰에 실시간 반영');
+
+  // ---------------- 직접 추가한 책 ----------------
+
+  // 26. 뉴런·시냅스는 단원 준비 중, 책 추가
+  await kid.click('.ox-back');
+  await kid.click('.ox-chip:has-text("뉴런")');
+  assert.match(await kid.textContent('.ox-empty'), /단원 목록을 준비하고 있어요/);
+  assert.equal(await kid.locator('text=책 고치기').count(), 0); // 기본 책은 못 고침
+  await kid.click('.ox-chip.add');
+  await kid.waitForSelector('.ox-edit');
+  await kid.fill('.ox-edit input[aria-label="책 이름"]', '수분감');
+  await kid.click('.ox-toggle:has-text("대수")');
+  await kid.click('.ox-actions .ox-btn:not(.gray)');
+  await kid.waitForFunction(() => /이미 있어요/.test(document.querySelector('#toast').textContent));
+  await kid.fill('.ox-edit input[aria-label="책 이름"]', '쎈');
+  await kid.click('.ox-preset:has-text("A·B·C")');
+  await kid.fill('.ox-bulk', '다항식\n방정식과 부등식\n');
+  await shot(kid, '14-kid-add-book');
+  await kid.click('.ox-actions .ox-btn:not(.gray)');
+  await kid.waitForSelector('.ox-home .ox-chip.on:has-text("쎈")');
+  assert.equal(await kid.locator('.ox-home .ox-seg').count(), 0); // 과목이 하나면 과목 고르기 없음
+  assert.deepEqual(await kid.locator('.ox-row-title').allTextContents(), ['다시 볼 문제', '날짜별 기록', '다항식', '방정식과 부등식', '책 고치기']);
+  step('학생: 책 추가 (이름 겹침 막기, 과목·구분·단원 한 번에)');
+
+  // 27. 추가한 책에 기록: 구분 A·B·C
+  await kid.click('.ox-row:has-text("다항식")');
+  await kid.waitForSelector('.ox-unit');
+  assert.deepEqual(await kid.locator('.ox-step .ox-card-title').allTextContents(), ['A', 'B', 'C']);
+  await kid.fill('.ox-step[data-step="2"] .ox-count input', '4');
+  await kid.press('.ox-step[data-step="2"] .ox-count input', 'Enter');
+  await kid.click('.ox-step[data-step="2"] .ox-cell[data-num="2"]');
+  await kid.waitForSelector('.ox-save.ok');
+  await kid.click('.ox-back');
+  assert.match(await kid.textContent('.ox-row:has-text("다시 볼 문제")'), /1문제/);
+  step('학생: 추가한 책에 기록 (A·B·C 구분)');
+
+  // 28. 책 고치기: 이름 바꾸고 확통 추가 → 기록은 그대로
+  await kid.click('.ox-row:has-text("책 고치기")');
+  await kid.fill('.ox-edit input[aria-label="책 이름"]', '쎈 수학');
+  await kid.click('.ox-toggle:has-text("확률과 통계")');
+  await kid.fill('.ox-bulk', '순열과 조합');
+  await kid.click('.ox-actions .ox-btn:not(.gray)');
+  await kid.waitForSelector('.ox-home .ox-chip.on:has-text("쎈 수학")');
+  assert.deepEqual(await kid.locator('.ox-home .ox-seg button').allTextContents(), ['대수', '확통']);
+  assert.match(await kid.textContent('.ox-home'), /순열과 조합/);
+  await kid.click('.ox-seg button:has-text("대수")');
+  assert.match(await kid.textContent('.ox-row:has-text("다항식")'), /1\/4 · ✕ 1/);
+  step('학생: 책 이름 바꾸고 과목 추가, 기록 유지');
+
+  // 29. 부모님: 추가한 책을 볼 수만 (추가·고치기 없음, 서버도 거부)
+  await mom.waitForSelector('.ox-chip:has-text("쎈 수학")');
+  assert.equal(await mom.locator('.ox-chip.add').count(), 0);
+  await mom.click('.ox-chip:has-text("쎈 수학")');
+  assert.equal(await mom.locator('text=책 고치기').count(), 0);
+  const momBook = await mom.evaluate(async () => {
+    const token = localStorage.getItem('studycheck.parentToken');
+    return fetch('api/ox/books', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ op: 'save', book: { name: '몰래', subjects: ['algebra'], sections: ['A'], units: {} } }) }).then((r) => r.status);
+  });
+  assert.equal(momBook, 403);
+  step('부모님: 추가한 책 보기만, 추가·고치기는 서버도 거부');
+
+  // 30. 책 지우기 (두 번 눌러야), 기록도 같이 지워짐
+  await kid.click('.ox-row:has-text("책 고치기")');
+  await kid.click('.ox-btn.danger');
+  await kid.click('text=한 번 더 누르면 지워져요');
+  await kid.waitForSelector('.ox-home .ox-chip.on:has-text("수분감")');
+  assert.equal(await kid.locator('.ox-chip:has-text("쎈")').count(), 0);
+  const left = await kid.evaluate(() => fetch('api/state').then((r) => r.json()).then((st) => [st.ox.books.length, st.ox.marks.filter((m) => !m[0].startsWith('sbg-')).length]));
+  assert.deepEqual(left, [0, 0]);
+  const builtinDel = await kid.evaluate(() => fetch('api/ox/books', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'delete', id: 'sbg' }) }).then((r) => r.status));
+  assert.equal(builtinDel, 404);
+  step('학생: 추가한 책 지우기 (기록도 같이), 기본 책은 못 지움');
 
   console.log('\nE2E 모두 통과');
 } finally {

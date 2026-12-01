@@ -2,11 +2,12 @@
 //
 // 누구나:   GET  /api/state, POST /api/requests, POST /api/requests/:id/cancel
 // 부모님만: POST /api/check, POST /api/requests/:id/decide, POST /api/parent/logout
-// 학생만:   POST /api/ox (수분감 O/△/X 기록. 부모님 모드에서는 볼 수만 있음)
+// 학생만:   POST /api/ox (오답 O/△/X 기록), POST /api/ox/books (책 추가·고치기·지우기)
+//           부모님 모드에서는 볼 수만 있음
 // 로그인:   POST /api/parent/setup (한 번만), POST /api/parent/login
 
 import { todayKST, applyRequest, newId } from '../../public/logic.js';
-import { bookById, ID_RE, RESULTS, MAX_COUNT } from '../../public/ox.js';
+import { BOOK_ID_RE, RESULTS, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE } from '../../public/ox.js';
 
 const MAX_BODY = 400_000;
 const FAIL_LIMIT_PER_IP = 10;   // 한 시간에 IP당 비밀번호 틀림 허용 횟수
@@ -115,6 +116,8 @@ const OX_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ox_marks (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
     num INTEGER NOT NULL, round INTEGER NOT NULL, result TEXT NOT NULL, date TEXT NOT NULL, at INTEGER NOT NULL,
     PRIMARY KEY (book, unit, step, num, round))`,
+  `CREATE TABLE IF NOT EXISTS ox_books (id TEXT PRIMARY KEY, name TEXT NOT NULL, subjects TEXT NOT NULL,
+    sections TEXT NOT NULL, units TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
 ];
 let oxReady = null;
 function ensureOx(env) {
@@ -126,7 +129,7 @@ function ensureOx(env) {
 
 async function getState(env, request) {
   await ensureOx(env);
-  const [planRow, checkRows, parentRow, reqRows, parent, oxSteps, oxMarks] = await Promise.all([
+  const [planRow, checkRows, parentRow, reqRows, parent, oxSteps, oxMarks, oxBooks] = await Promise.all([
     env.DB.prepare('SELECT days, updated_at FROM plan WHERE id = 1').first(),
     env.DB.prepare('SELECT date, task_id, checked_at FROM checks').all(),
     env.DB.prepare('SELECT created_at FROM parent WHERE id = 1').first(),
@@ -134,6 +137,7 @@ async function getState(env, request) {
     isParent(env, request),
     env.DB.prepare('SELECT book, unit, step, count, start FROM ox_steps').raw(),
     env.DB.prepare('SELECT book, unit, step, num, round, result, date, at FROM ox_marks').raw(),
+    loadBooks(env),
   ]);
   const checks = {};
   for (const r of checkRows.results) (checks[r.date] ||= {})[r.task_id] = r.checked_at;
@@ -146,7 +150,7 @@ async function getState(env, request) {
       id: r.id, kind: r.kind, days: JSON.parse(r.days), note: r.note, status: r.status,
       createdAt: r.created_at, decidedAt: r.decided_at,
     })),
-    ox: { steps: oxSteps, marks: oxMarks },
+    ox: { books: oxBooks, steps: oxSteps, marks: oxMarks },
     isParent: parent,
     today: today(env),
   });
@@ -270,10 +274,68 @@ async function cancelRequest(env, request, id) {
  *   { t: 'mark', book, unit, step, num, round, res: 'O'|'T'|'X'|null(지우기), date }
  * 부모님 체크(checks)와는 다른 표에만 쓴다.
  */
-async function saveOx(env, request) {
+async function denyParentOx(env, request) {
   if (await isParent(env, request)) {
-    fail(403, 'parent_ox', 'O/X 기록은 학생 화면에서 해요. 부모님 모드에서는 볼 수만 있어요.');
+    fail(403, 'parent_ox', '오답 기록은 학생 화면에서 해요. 부모님 모드에서는 볼 수만 있어요.');
   }
+}
+
+async function loadBooks(env) {
+  const rows = await env.DB.prepare('SELECT * FROM ox_books ORDER BY created_at').all();
+  return rows.results.map((r) => ({
+    id: r.id, name: r.name, subjects: JSON.parse(r.subjects), sections: JSON.parse(r.sections),
+    units: JSON.parse(r.units), createdAt: r.created_at,
+  }));
+}
+
+const newUnitId = () => `u${randomB64(6).toLowerCase().replace(/[^a-z0-9]/g, '').padEnd(5, '0').slice(0, 6)}`;
+
+/**
+ * 학생이 추가한 책 저장·지우기.
+ *   { op: 'save', book: { id?, name, subjects, sections, units } }  id가 없으면 새 책
+ *   { op: 'delete', id }  그 책의 기록도 모두 지운다
+ * 기본 책(수분감·뉴런·시냅스)은 고칠 수 없다.
+ */
+async function saveBook(env, request) {
+  await denyParentOx(env, request);
+  const body = await readJson(request);
+  await ensureOx(env);
+  const books = await loadBooks(env);
+  setCustomSeries(books);
+  const now = Date.now();
+  if (body.op === 'delete') {
+    const id = body.id;
+    if (typeof id !== 'string' || isBuiltin(id) || !books.some((b) => b.id === id)) fail(404, 'no_book', '책을 찾을 수 없어요. 새로고침해 주세요.');
+    const like = `${id}-%`;
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM ox_books WHERE id = ?').bind(id),
+      env.DB.prepare('DELETE FROM ox_marks WHERE book LIKE ?').bind(like),
+      env.DB.prepare('DELETE FROM ox_steps WHERE book LIKE ?').bind(like),
+    ]);
+    return json({ ok: true });
+  }
+  if (body.op !== 'save' || !body.book || typeof body.book !== 'object') fail(400, 'bad_book', '잘못된 요청이에요.');
+  let id = body.book.id;
+  if (id != null) {
+    if (typeof id !== 'string' || isBuiltin(id)) fail(400, 'builtin', '기본 책은 고칠 수 없어요.');
+    if (!books.some((b) => b.id === id)) fail(404, 'no_book', '책을 찾을 수 없어요. 새로고침해 주세요.');
+  } else {
+    if (books.length >= 30) fail(429, 'too_many_books', '책은 30권까지 추가할 수 있어요.');
+    do { id = `c${randomB64(8).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 7)}`; } while (!SERIES_ID_RE.test(id) || allSeries().some((s) => s.id === id));
+  }
+  const r = cleanSeries({ ...body.book, id }, { others: allSeries(), newId: newUnitId });
+  if (r.error) fail(400, 'bad_book', r.error);
+  const v = r.value;
+  await env.DB.prepare(
+    `INSERT INTO ox_books (id, name, subjects, sections, units, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, subjects = excluded.subjects, sections = excluded.sections,
+       units = excluded.units, updated_at = excluded.updated_at`,
+  ).bind(id, v.name, JSON.stringify(v.subjects), JSON.stringify(v.sections), JSON.stringify(v.units), now, now).run();
+  return json({ id });
+}
+
+async function saveOx(env, request) {
+  await denyParentOx(env, request);
   const { changes } = await readJson(request);
   if (!Array.isArray(changes) || changes.length === 0 || changes.length > 600) fail(400, 'bad_ox', '잘못된 요청이에요.');
   await ensureOx(env);
@@ -282,7 +344,8 @@ async function saveOx(env, request) {
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   const stmts = [];
   for (const c of changes) {
-    const ok = c && bookById(c.book) && typeof c.unit === 'string' && ID_RE.test(c.unit) && (c.step === 1 || c.step === 2);
+    const ok = c && typeof c.book === 'string' && BOOK_ID_RE.test(c.book) && typeof c.unit === 'string' && ID_RE.test(c.unit)
+      && Number.isInteger(c.step) && c.step >= 1 && c.step <= MAX_SECTIONS;
     if (!ok) fail(400, 'bad_ox', '잘못된 요청이에요.');
     if (c.t === 'step') {
       if (!int(c.count, 0, MAX_COUNT) || !int(c.start, 1, 9999)) fail(400, 'bad_ox', `문제 수는 0~${MAX_COUNT} 사이로 적어 주세요.`);
@@ -330,6 +393,7 @@ export async function onRequest({ request, env }) {
       if (path === 'check') return await setCheck(env, request);
       if (path === 'requests') return await createRequest(env, request);
       if (path === 'ox') return await saveOx(env, request);
+      if (path === 'ox/books') return await saveBook(env, request);
       let m = path.match(/^requests\/([A-Za-z0-9]+)\/decide$/);
       if (m) return await decideRequest(env, request, m[1]);
       m = path.match(/^requests\/([A-Za-z0-9]+)\/cancel$/);

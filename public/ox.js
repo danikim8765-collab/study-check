@@ -1,31 +1,84 @@
-// 수분감 O/△/X 기록 계산 (브라우저·서버 공용, 화면과 무관한 순수 함수)
+// 오답 O/△/X 기록 계산 (브라우저·서버 공용, 화면과 무관한 순수 함수)
+//
+// '책' = 시리즈 + 과목 한 권. 기록에서는 '시리즈id-과목id' (예: 'sbg-algebra')로 부른다.
 //
 // 서버가 주는 원본:
-//   steps: [[book, unit, step, count, start], ...]              STEP별 문제 수와 시작 번호
-//   marks: [[book, unit, step, num, round, res, date, at], ...]  round 0 = 처음 푼 결과, 1부터 = 다시 본 결과
+//   books: [{ id, name, subjects, sections, units, createdAt }]    학생이 추가한 책
+//   steps: [[book, unit, step, count, start], ...]                 구분(step)별 문제 수와 시작 번호
+//   marks: [[book, unit, step, num, round, res, date, at], ...]    round 0 = 처음 푼 결과, 1부터 = 다시 본 결과
+// step: 구분 순서 (1부터. 수분감은 1 = STEP 1, 2 = STEP 2)
 // res: 'O' 맞음, 'T' 헷갈림(△), 'X' 틀림
 
-import { BOOKS, STEPS } from './books.js';
+import { SERIES, SUBJECTS, DEFAULT_SECTIONS, MAX_SECTIONS } from './books.js';
 
 export const RESULTS = ['O', 'T', 'X'];
 export const MARK = { O: '○', T: '△', X: '✕' };
 export const MARK_NAME = { O: '맞음', T: '헷갈림', X: '틀림' };
 export const MAX_COUNT = 300;
 export const ID_RE = /^[a-z0-9-]{1,20}$/;
+export const SERIES_ID_RE = /^[a-z0-9]{1,12}$/;
+export const BOOK_ID_RE = new RegExp(`^[a-z0-9]{1,12}-(${SUBJECTS.map((s) => s.id).join('|')})$`);
+export { SUBJECTS, MAX_SECTIONS, DEFAULT_SECTIONS };
 
-export const bookById = (id) => BOOKS.find((b) => b.id === id) || null;
-export const unitOf = (book, unit) => (bookById(book)?.units || []).find((u) => u.id === unit) || null;
+// ---------- 책 목록 (기본 + 학생이 추가한 책) ----------
 
-const ukey = (b, u) => `${b}/${u}`;
-const pkey = (b, u, s, n) => `${b}/${u}/${s}/${n}`;
+let custom = [];
 
-/** 진도표 할 일 글에서 수분감 책 찾기. 수분감이 아니면 null, 책을 모르면 '' */
-export function matchBook(...texts) {
-  const s = texts.filter(Boolean).join(' ').replace(/\s+/g, '');
-  if (!s.includes('수분감')) return null;
-  const hit = BOOKS.find((b) => b.match.some((w) => s.includes(w)));
-  return hit ? hit.id : '';
+/** 서버에서 받은 '추가한 책' 목록을 반영 */
+export function setCustomSeries(list = []) {
+  custom = list.map((b) => ({ ...b, custom: true, match: [b.name] }));
 }
+
+export const allSeries = () => [...SERIES, ...custom];
+export const seriesById = (id) => allSeries().find((s) => s.id === id) || null;
+export const subjectById = (id) => SUBJECTS.find((s) => s.id === id) || null;
+export const isBuiltin = (id) => SERIES.some((s) => s.id === id);
+
+export const bookId = (series, subject) => `${series}-${subject}`;
+export function parseBook(id) {
+  const i = String(id).lastIndexOf('-');
+  return { series: id.slice(0, i), subject: id.slice(i + 1) };
+}
+
+/** 책 한 권 (시리즈에 그 과목이 없으면 null) */
+export function bookInfo(id) {
+  const { series, subject } = parseBook(id);
+  const s = seriesById(series);
+  const sub = subjectById(subject);
+  if (!s || !sub || !s.subjects.includes(subject)) return null;
+  return { id, series: s, subject: sub, sections: s.sections?.length ? s.sections : DEFAULT_SECTIONS, units: (s.units || {})[subject] || [] };
+}
+
+export const bookLabel = (id) => {
+  const b = bookInfo(id);
+  return b ? `${b.series.name} ${b.subject.short}` : '';
+};
+export const sectionsOf = (id) => bookInfo(id)?.sections || [];
+export const stepNos = (id) => sectionsOf(id).map((_, i) => i + 1);
+export const unitOf = (book, unit) => (bookInfo(book)?.units || []).find((u) => u.id === unit) || null;
+
+const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+
+/**
+ * 진도표 할 일 글에서 책 찾기.
+ * 아무 책도 아니면 null, 책(시리즈)만 알면 { series, book: null }, 과목까지 알면 { series, book }.
+ * 이름이 긴 책부터 본다 (예: '수분감 확통'이라는 책을 추가했으면 '수분감'보다 먼저).
+ */
+export function matchBook(...texts) {
+  const s = norm(texts.filter(Boolean).join(' '));
+  const cands = allSeries()
+    .flatMap((ser) => ser.match.map((w) => ({ ser, w: norm(w) })))
+    .filter((c) => c.w && s.includes(c.w))
+    .sort((a, b) => b.w.length - a.w.length);
+  if (!cands.length) return null;
+  const ser = cands[0].ser;
+  const rest = s.replace(cands[0].w, '');
+  if (ser.subjects.length === 1) return { series: ser.id, book: bookId(ser.id, ser.subjects[0]) };
+  const sub = SUBJECTS.find((x) => ser.subjects.includes(x.id) && x.match.some((w) => rest.includes(norm(w))));
+  return { series: ser.id, book: sub ? bookId(ser.id, sub.id) : null };
+}
+
+// ---------- 기록 ----------
 
 /** 아직 서버에 안 간 변경을 원본에 덮어쓴다 */
 export function applyChanges(raw, changes = []) {
@@ -46,8 +99,11 @@ export function applyChanges(raw, changes = []) {
       }
     }
   }
-  return { steps: [...steps.values()], marks: [...marks.values()] };
+  return { ...raw, steps: [...steps.values()], marks: [...marks.values()] };
 }
+
+const ukey = (b, u) => `${b}/${u}`;
+const pkey = (b, u, s, n) => `${b}/${u}/${s}/${n}`;
 
 export function buildIndex(raw = {}) {
   const steps = new Map();
@@ -85,23 +141,35 @@ function inRange(idx, p) {
   return p.num >= info.start && p.num < info.start + info.count;
 }
 
-/** 지금 목차·문제 수 안에 있는 기록만 (문제 수를 줄였거나 목차에서 빠진 단원의 기록은 세지 않음) */
-function* liveProblems(idx) {
+/**
+ * 지금 책·단원·구분·문제 수 안에 있는 기록만.
+ * (단원이나 구분을 지웠거나, 문제 수를 줄였거나, 책을 지운 경우의 기록은 세지 않음)
+ */
+function* liveProblems(idx, filter) {
   for (const p of idx.probs.values()) {
     if (p.tries[0]?.round !== 0) continue;
-    if (!unitOf(p.book, p.unit) || !inRange(idx, p)) continue;
+    if (!matches(p, filter)) continue;
+    if (!unitOf(p.book, p.unit) || p.step > sectionsOf(p.book).length || !inRange(idx, p)) continue;
     yield p;
   }
+}
+
+/** filter: null(전체) | { series } | { book } */
+function matches(p, f) {
+  if (!f) return true;
+  if (f.book) return p.book === f.book;
+  if (f.series) return parseBook(p.book).series === f.series;
+  return true;
 }
 
 const emptyCount = () => ({ solved: 0, O: 0, T: 0, X: 0 });
 function add(c, res) { c.solved++; c[res]++; }
 export function accuracy(c) { return c.solved ? Math.round((c.O * 100) / c.solved) : 0; }
 
-/** 단원 하나: STEP별 문제 수·푼 수·결과 */
+/** 단원 하나: 구분별 문제 수·푼 수·결과 */
 export function unitStats(idx, b, u) {
   const out = { total: 0, ...emptyCount(), steps: {} };
-  for (const s of STEPS) {
+  for (const s of stepNos(b)) {
     const info = stepInfo(idx, b, u, s);
     const c = { total: info.count, ...emptyCount() };
     for (const n of stepNums(info)) {
@@ -116,7 +184,7 @@ export function unitStats(idx, b, u) {
 
 export function bookStats(idx, b) {
   const out = { total: 0, ...emptyCount() };
-  for (const u of bookById(b)?.units || []) {
+  for (const u of bookInfo(b)?.units || []) {
     const st = unitStats(idx, b, u.id);
     out.total += st.total;
     for (const k of ['solved', 'O', 'T', 'X']) out[k] += st[k];
@@ -124,20 +192,17 @@ export function bookStats(idx, b) {
   return out;
 }
 
-/** 그날 처음 푼 문제 (book을 주면 그 책만) */
-export function dayStats(idx, date, book = null) {
+/** 그날 처음 푼 문제 */
+export function dayStats(idx, date, filter = null) {
   const c = emptyCount();
-  for (const p of liveProblems(idx)) {
-    if (p.tries[0].date === date && (!book || p.book === book)) add(c, p.tries[0].res);
-  }
+  for (const p of liveProblems(idx, filter)) if (p.tries[0].date === date) add(c, p.tries[0].res);
   return c;
 }
 
 /** 날짜별로 처음 푼 문제 수 (최근 날짜가 위) */
-export function dateList(idx, book = null) {
+export function dateList(idx, filter = null) {
   const m = new Map();
-  for (const p of liveProblems(idx)) {
-    if (book && p.book !== book) continue;
+  for (const p of liveProblems(idx, filter)) {
     const d = p.tries[0].date;
     if (!m.has(d)) m.set(d, { date: d, ...emptyCount() });
     add(m.get(d), p.tries[0].res);
@@ -145,20 +210,22 @@ export function dateList(idx, book = null) {
   return [...m.values()].sort((a, b) => (a.date < b.date ? 1 : -1));
 }
 
-const order = (p) => {
-  const bi = BOOKS.findIndex((b) => b.id === p.book);
-  const ui = (BOOKS[bi]?.units || []).findIndex((u) => u.id === p.unit);
-  return [bi, ui, p.step, p.num];
-};
+function order(p) {
+  const { series, subject } = parseBook(p.book);
+  const list = allSeries();
+  return [
+    list.findIndex((s) => s.id === series),
+    SUBJECTS.findIndex((s) => s.id === subject),
+    (bookInfo(p.book)?.units || []).findIndex((u) => u.id === p.unit),
+    p.step,
+    p.num,
+  ];
+}
 
-/**
- * 다시 볼 문제: 가장 최근 결과가 ✕나 △인 문제.
- * 오래전에 틀린 문제가 위로 온다. book을 주면 그 책만.
- */
-export function reviewItems(idx, book = null) {
+/** 다시 볼 문제: 가장 최근 결과가 ✕나 △인 문제. 오래전에 틀린 문제가 위로 온다 */
+export function reviewItems(idx, filter = null) {
   const out = [];
-  for (const p of liveProblems(idx)) {
-    if (book && p.book !== book) continue;
+  for (const p of liveProblems(idx, filter)) {
     const last = p.tries[p.tries.length - 1];
     if (last.res === 'O') continue;
     out.push({ ...p, last });
@@ -176,16 +243,64 @@ export function nextRound(p) {
   return p ? p.tries[p.tries.length - 1].round + 1 : 0;
 }
 
-/** 다시 본 기록까지 모두 센 것 (✕였다가 다시 보고 ○가 된 문제 수) */
-export function reviewedStats(idx, book = null) {
+/** 다시 본 문제 수와 그중 마지막에 맞힌 문제 수 */
+export function reviewedStats(idx, filter = null) {
   let fixed = 0;
   let reviewed = 0;
-  for (const p of liveProblems(idx)) {
-    if (book && p.book !== book) continue;
+  for (const p of liveProblems(idx, filter)) {
     if (p.tries.length > 1) {
       reviewed++;
       if (p.tries[p.tries.length - 1].res === 'O') fixed++;
     }
   }
   return { reviewed, fixed };
+}
+
+// ---------- 추가한 책 검사 (서버·화면 공용) ----------
+
+export const NAME_MAX = 20;
+export const SECTION_MAX = 12;
+export const UNIT_NAME_MAX = 40;
+export const UNITS_MAX = 80;
+
+/**
+ * 학생이 적은 책 정보를 검사하고 정리한다. 문제가 있으면 { error }.
+ * others: 이름이 겹치면 안 되는 다른 책들
+ */
+export function cleanSeries(input, { others = allSeries(), newId } = {}) {
+  if (!input || typeof input !== 'object') return { error: '잘못된 요청이에요.' };
+  const name = String(input.name ?? '').trim().replace(/\s+/g, ' ');
+  if (!name) return { error: '책 이름을 적어 주세요.' };
+  if (name.length > NAME_MAX) return { error: `책 이름은 ${NAME_MAX}자 이내로 적어 주세요.` };
+  const clash = others.find((s) => s.id !== input.id && norm(s.name) === norm(name));
+  if (clash) return { error: `'${clash.name}' 책이 이미 있어요. 다른 이름을 적어 주세요.` };
+
+  const subjects = SUBJECTS.map((s) => s.id).filter((id) => Array.isArray(input.subjects) && input.subjects.includes(id));
+  if (!subjects.length) return { error: '과목을 하나 이상 골라 주세요.' };
+
+  const sections = (Array.isArray(input.sections) ? input.sections : [])
+    .map((x) => String(x ?? '').trim().replace(/\s+/g, ' ')).filter(Boolean);
+  if (!sections.length) return { error: '구분을 하나 이상 적어 주세요. (예: STEP 1)' };
+  if (sections.length > MAX_SECTIONS) return { error: `구분은 ${MAX_SECTIONS}개까지예요.` };
+  if (sections.some((x) => x.length > SECTION_MAX)) return { error: `구분 이름은 ${SECTION_MAX}자 이내로 적어 주세요.` };
+
+  // 고르지 않은 과목의 단원도 남겨 둔다 (다시 고르면 그대로 돌아오게)
+  const units = {};
+  for (const sub of SUBJECTS.map((x) => x.id)) {
+    const list = Array.isArray(input.units?.[sub]) ? input.units[sub] : [];
+    const seen = new Set();
+    const out = [];
+    for (const u of list) {
+      const uname = String(u?.name ?? '').trim().replace(/\s+/g, ' ');
+      if (!uname) continue;
+      if (uname.length > UNIT_NAME_MAX) return { error: `단원 이름은 ${UNIT_NAME_MAX}자 이내로 적어 주세요: ${uname.slice(0, 12)}…` };
+      let id = typeof u.id === 'string' && ID_RE.test(u.id) ? u.id : newId();
+      while (seen.has(id)) id = newId();
+      seen.add(id);
+      out.push({ id, name: uname });
+    }
+    if (out.length > UNITS_MAX) return { error: `단원은 과목마다 ${UNITS_MAX}개까지예요.` };
+    units[sub] = out;
+  }
+  return { value: { name, subjects, sections, units } };
 }

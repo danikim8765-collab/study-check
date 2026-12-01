@@ -1,9 +1,8 @@
-// 수분감 O/△/X 기록 화면 (오답 탭 + 할 일 화면의 수분감 항목)
+// 오답 O/△/X 기록 화면 (오답 탭 + 할 일 화면의 책 항목)
 // 부모님 체크와는 완전히 따로 움직인다: 다른 표(ox_*)에 저장하고, 부모님 모드에서는 볼 수만 있다.
 
 import * as L from './logic.js';
 import * as X from './ox.js';
-import { BOOKS, STEPS } from './books.js';
 
 const QUEUE_KEY = 'studycheck.oxQueue';
 const BRUSHES = [
@@ -12,13 +11,18 @@ const BRUSHES = [
   { res: 'O', label: '맞음' },
   { res: '', label: '지우기' },
 ];
+const SECTION_PRESETS = [
+  { label: 'STEP 1·2', value: ['STEP 1', 'STEP 2'] },
+  { label: 'A·B·C', value: ['A', 'B', 'C'] },
+  { label: '구분 없음', value: ['문제'] },
+];
 
 /**
- * ctx: { h, api, toast, isParent(), today(), rerender(), refresh(), bump(), goDay(date) }
+ * ctx: { h, api, toast, isParent(), today(), rerender(), refresh(), bump(), goDay(date), openTab() }
  */
 export function createOx(ctx) {
   const { h } = ctx;
-  let raw = { steps: [], marks: [] };
+  let raw = { books: [], steps: [], marks: [] };
   let queue = loadQueue();
   let idx = X.buildIndex(X.applyChanges(raw, queue));
   let saving = false;
@@ -26,14 +30,17 @@ export function createOx(ctx) {
   let flushTimer = null;
 
   const ui = {
-    screen: 'home',          // home | unit | review | days
-    book: BOOKS[0].id,
-    filter: '',              // 다시 보기·날짜별: '' = 전체
+    screen: 'home',          // home | unit | review | days | edit
+    series: X.allSeries()[0].id,
+    subjects: {},            // 책마다 마지막으로 본 과목
+    filter: '',              // 다시 보기·날짜별: '' = 전체, 아니면 책(시리즈) id
     unit: null,
     date: null,              // 기록하는 날 (null = 오늘)
     from: null,              // 할 일 화면에서 왔으면 그 날짜
     brush: 'X',
     fillTo: {},
+    draft: null,             // 책 추가·고치기 중인 내용
+    confirmDelete: false,
   };
 
   // ---------- 저장 ----------
@@ -47,7 +54,10 @@ export function createOx(ctx) {
   function rebuild() { idx = X.buildIndex(X.applyChanges(raw, queue)); }
 
   function setRaw(ox) {
-    raw = ox || { steps: [], marks: [] };
+    raw = { books: [], steps: [], marks: [], ...(ox || {}) };
+    X.setCustomSeries(raw.books);
+    if (!X.seriesById(ui.series)) ui.series = X.allSeries()[0].id; // 지워진 책
+    if (ui.filter && !X.seriesById(ui.filter)) ui.filter = '';
     rebuild();
   }
 
@@ -104,15 +114,22 @@ export function createOx(ctx) {
     const t = ctx.today();
     return ui.date && ui.date <= t ? ui.date : t;
   };
-  const bookName = (id) => X.bookById(id)?.name || '';
+  const curSeries = () => X.seriesById(ui.series) || X.allSeries()[0];
+  const curSubject = () => {
+    const s = curSeries();
+    const want = ui.subjects[s.id];
+    return s.subjects.includes(want) ? want : s.subjects[0];
+  };
+  const curBook = () => X.bookId(curSeries().id, curSubject());
   const unitName = (b, u) => X.unitOf(b, u)?.name || '';
+  const stepName = (b, s) => X.sectionsOf(b)[s - 1] || `구분 ${s}`;
   const markEl = (res, cls = '') => h('span', { class: `mk mk-${res} ${cls}` }, X.MARK[res]);
 
-  function topBar(title, onBack) {
+  function topBar(title, onBack, { badge = true } = {}) {
     return h('div', { class: 'ox-top' },
       h('button', { class: 'ox-back', type: 'button', 'aria-label': '뒤로', onclick: onBack }, '‹'),
       h('span', { class: 'ox-top-title' }, title),
-      saveBadge());
+      badge ? saveBadge() : null);
   }
 
   function saveBadge() {
@@ -130,11 +147,21 @@ export function createOx(ctx) {
     }, it.label)));
   }
 
-  const bookItems = () => BOOKS.map((b) => ({ id: b.id, label: b.short }));
-  const filterItems = () => [{ id: '', label: '전체' }, ...bookItems()];
+  /** 가로로 밀리는 책 고르기 */
+  function chips(items, current, onPick, extra = null) {
+    return h('div', { class: 'ox-chips', role: 'tablist' },
+      items.map((it) => h('button', {
+        type: 'button', role: 'tab', class: `ox-chip${it.id === current ? ' on' : ''}`,
+        'aria-selected': it.id === current ? 'true' : 'false',
+        onclick: () => onPick(it.id),
+      }, it.label)),
+      extra);
+  }
+
+  const seriesItems = () => X.allSeries().map((s) => ({ id: s.id, label: s.name }));
 
   function go(screen, extra = {}) {
-    Object.assign(ui, { screen }, extra);
+    Object.assign(ui, { screen, confirmDelete: false }, extra);
     ctx.rerender();
     window.scrollTo(0, 0);
   }
@@ -147,8 +174,8 @@ export function createOx(ctx) {
       h('div', null, h('b', { class: 'c-X' }, c.X), h('span', null, '✕ 틀림')));
   }
 
-  function listRow({ title, sub, right, onclick }) {
-    return h('button', { class: 'ox-row', type: 'button', onclick },
+  function listRow({ title, sub, right, onclick, cls = '' }) {
+    return h('button', { class: `ox-row ${cls}`, type: 'button', onclick },
       h('span', { class: 'ox-row-main' }, h('span', { class: 'ox-row-title' }, title), sub ? h('span', { class: 'ox-row-sub' }, sub) : null),
       right != null ? h('span', { class: 'ox-row-right' }, right) : null,
       h('span', { class: 'ox-chev', 'aria-hidden': 'true' }, '›'));
@@ -164,46 +191,66 @@ export function createOx(ctx) {
   // ---------- 첫 화면 ----------
 
   function homeScreen() {
-    const book = X.bookById(ui.book);
-    const st = X.bookStats(idx, ui.book);
-    const review = X.reviewItems(idx, ui.book).length;
-    const units = book.units;
-    return [
+    const ser = curSeries();
+    const sub = curSubject();
+    const book = curBook();
+    const info = X.bookInfo(book);
+    const st = X.bookStats(idx, book);
+    const review = X.reviewItems(idx, { series: ser.id }).length;
+    const ro = readOnly();
+    const addChip = ro ? null : h('button', { type: 'button', class: 'ox-chip add', onclick: () => openEditor(null) }, '+ 책 추가');
+
+    const out = [
       fromBanner(),
-      h('h1', { class: 'ox-h1' }, '수분감 오답'),
-      seg(bookItems(), ui.book, (id) => { ui.book = id; ctx.rerender(); }),
+      h('h1', { class: 'ox-h1' }, '오답 노트'),
+      chips(seriesItems(), ser.id, (id) => { ui.series = id; ctx.rerender(); }, addChip),
+    ];
+    if (ser.subjects.length > 1) {
+      out.push(seg(ser.subjects.map((id) => ({ id, label: X.subjectById(id).short })), sub,
+        (id) => { ui.subjects[ser.id] = id; ctx.rerender(); }));
+    }
+    out.push(
       h('section', { class: 'ox-card' },
         h('div', { class: 'ox-card-head' },
-          h('span', { class: 'ox-card-title' }, book.name),
+          h('span', { class: 'ox-card-title' }, `${ser.name} ${X.subjectById(sub).name}`),
           st.solved ? h('span', { class: 'ox-acc' }, `정답률 ${X.accuracy(st)}%`) : null),
         statRow(st),
         st.total ? h('div', { class: 'ox-progress' },
           h('div', { class: 'ox-bar' }, h('i', { style: `width:${Math.min(100, Math.round((st.solved * 100) / st.total))}%` })),
           h('span', null, `${st.total}문제 중 ${st.solved}문제 기록`)) : null),
       h('section', { class: 'ox-card flush' },
-        listRow({ title: '다시 볼 문제', sub: '✕·△로 남은 문제', right: review ? `${review}문제` : '없음', onclick: () => go('review', { filter: ui.book }) }),
-        listRow({ title: '날짜별 기록', sub: '언제 몇 문제 풀었는지', onclick: () => go('days', { filter: ui.book }) })),
+        listRow({ title: '다시 볼 문제', sub: `${ser.name}에서 ✕·△로 남은 문제`, right: review ? `${review}문제` : '없음', onclick: () => go('review', { filter: ser.id }) }),
+        listRow({ title: '날짜별 기록', sub: '언제 몇 문제 풀었는지', onclick: () => go('days', { filter: ser.id }) })),
       h('div', { class: 'ox-section' }, '단원'),
-      units.length
-        ? h('section', { class: 'ox-card flush' }, units.map((u) => {
-          const us = X.unitStats(idx, ui.book, u.id);
-          const parts = [];
-          if (!us.total) parts.push('문제 수를 아직 안 적었어요');
-          else parts.push(`${us.solved}/${us.total}`);
-          if (us.X) parts.push(`✕ ${us.X}`);
-          if (us.T) parts.push(`△ ${us.T}`);
-          return listRow({
-            title: u.name,
-            sub: parts.join(' · '),
-            right: us.total && us.solved === us.total ? '완료' : null,
-            onclick: () => go('unit', { unit: u.id }),
-          });
-        }))
-        : h('section', { class: 'ox-card ox-empty' },
-          h('b', null, '단원 목록을 준비하고 있어요'),
-          h('p', null, '목차가 들어오면 여기에 단원이 생겨요. 그다음 단원마다 STEP 1·2 문제 수를 적으면 번호가 깔려요.')),
-      readOnly() ? h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.') : null,
-    ];
+    );
+    if (info.units.length) {
+      out.push(h('section', { class: 'ox-card flush' }, info.units.map((u) => {
+        const us = X.unitStats(idx, book, u.id);
+        const parts = [us.total ? `${us.solved}/${us.total}` : '문제 수를 아직 안 적었어요'];
+        if (us.X) parts.push(`✕ ${us.X}`);
+        if (us.T) parts.push(`△ ${us.T}`);
+        return listRow({
+          title: u.name, sub: parts.join(' · '),
+          right: us.total && us.solved === us.total ? '완료' : null,
+          onclick: () => go('unit', { unit: u.id }),
+        });
+      })));
+    } else if (ser.custom) {
+      out.push(h('section', { class: 'ox-card ox-empty' },
+        h('b', null, '단원을 아직 안 적었어요'),
+        h('p', null, ro ? '학생이 단원을 적으면 여기에 보여요.' : '책 목차를 보고 단원을 적으면, 단원마다 문제 수를 넣어 번호를 깔 수 있어요.'),
+        ro ? null : h('button', { class: 'ox-btn', type: 'button', style: 'margin-top:14px', onclick: () => openEditor(ser.id, sub) }, '단원 적기')));
+    } else {
+      out.push(h('section', { class: 'ox-card ox-empty' },
+        h('b', null, '단원 목록을 준비하고 있어요'),
+        h('p', null, `목차가 들어오면 여기에 단원이 생겨요. 그다음 단원마다 ${info.sections.join('·')} 문제 수를 적으면 번호가 깔려요.`)));
+    }
+    if (ser.custom && !ro) {
+      out.push(h('section', { class: 'ox-card flush', style: 'margin-top:12px' },
+        listRow({ title: '책 고치기', sub: '이름 · 과목 · 구분 · 단원', onclick: () => openEditor(ser.id, sub) })));
+    }
+    if (ro) out.push(h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.'));
+    return out;
   }
 
   // ---------- 단원: 번호 칸에 찍기 ----------
@@ -259,21 +306,22 @@ export function createOx(ctx) {
     const info = X.stepInfo(idx, b, u, s);
     const st = X.unitStats(idx, b, u).steps[s];
     const ro = readOnly();
+    const name = stepName(b, s);
     const setStep = (patch) => change([{ t: 'step', book: b, unit: u, step: s, count: info.count, start: info.start, ...patch }]);
     const fkey = `${b}/${u}/${s}`;
     const last = info.start + info.count - 1;
     const fillTo = Math.min(Math.max(ui.fillTo[fkey] ?? last, info.start), last);
 
-    const card = h('section', { class: 'ox-card' },
+    const card = h('section', { class: 'ox-card ox-step', 'data-step': s },
       h('div', { class: 'ox-card-head' },
-        h('span', { class: 'ox-card-title' }, `STEP ${s}`),
+        h('span', { class: 'ox-card-title' }, name),
         ro
           ? h('span', { class: 'ox-muted' }, info.count ? `${info.count}문제` : '문제 수 미입력')
           : h('label', { class: 'ox-count' }, '문제 수',
-            numInput({ value: info.count, min: 0, max: X.MAX_COUNT, label: `STEP ${s} 문제 수`, onSet: (v) => setStep({ count: v }) }))),
+            numInput({ value: info.count, min: 0, max: X.MAX_COUNT, label: `${name} 문제 수`, onSet: (v) => setStep({ count: v }) }))),
     );
     if (!info.count) {
-      card.append(h('p', { class: 'ox-hint' }, ro ? '아직 문제 수를 적지 않았어요.' : `책에서 STEP ${s} 문제가 몇 개인지 보고 적어 주세요. 번호 칸이 깔려요.`));
+      card.append(h('p', { class: 'ox-hint' }, ro ? '아직 문제 수를 적지 않았어요.' : `책에서 ${name} 문제가 몇 개인지 보고 적어 주세요. 번호 칸이 깔려요.`));
       return card;
     }
     card.append(h('div', { class: 'ox-mini' },
@@ -309,12 +357,12 @@ export function createOx(ctx) {
   }
 
   function unitScreen() {
-    const b = ui.book;
+    const b = curBook();
     const u = ui.unit;
     if (!X.unitOf(b, u)) { ui.screen = 'home'; return homeScreen(); }
     const ro = readOnly();
     const out = [
-      topBar(bookName(b), () => go('home', { unit: null })),
+      topBar(X.bookLabel(b), () => go('home', { unit: null })),
       fromBanner(),
       h('h1', { class: 'ox-h1' }, unitName(b, u)),
     ];
@@ -327,7 +375,7 @@ export function createOx(ctx) {
         }),
         h('b', null, L.formatDate(recDate()))));
     }
-    for (const s of STEPS) out.push(stepCard(b, u, s));
+    for (const s of X.stepNos(b)) out.push(stepCard(b, u, s));
     if (ro) {
       out.push(h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.'));
     } else {
@@ -337,7 +385,7 @@ export function createOx(ctx) {
           type: 'button', role: 'radio', class: `ox-brush${ui.brush === br.res ? ' on' : ''} b-${br.res || 'E'}`,
           'aria-checked': ui.brush === br.res ? 'true' : 'false',
           onclick: () => { ui.brush = br.res; ctx.rerender(); },
-        }, br.res ? h('span', { class: 'ox-brush-mk' }, X.MARK[br.res]) : h('span', { class: 'ox-brush-mk' }, '⌫'), h('span', null, br.label)))));
+        }, h('span', { class: 'ox-brush-mk' }, br.res ? X.MARK[br.res] : '⌫'), h('span', null, br.label)))));
     }
     return out;
   }
@@ -347,7 +395,7 @@ export function createOx(ctx) {
   function recordAgain(p, res) {
     const c = { t: 'mark', book: p.book, unit: p.unit, step: p.step, num: p.num, round: X.nextRound(p), res, date: ctx.today() };
     change([c]);
-    const where = `${unitName(p.book, p.unit)} STEP ${p.step} ${p.num}번`;
+    const where = `${unitName(p.book, p.unit)} ${stepName(p.book, p.step)} ${p.num}번`;
     ctx.toast(res === 'O' ? `${where}: ○ 이제 목록에서 빠져요.` : `${where}: ${X.MARK[res]} 남겼어요.`, 4000, {
       label: '되돌리기', fn: () => change([{ ...c, res: null }]),
     });
@@ -360,14 +408,18 @@ export function createOx(ctx) {
     ]));
   }
 
+  const filterChips = () => chips([{ id: '', label: '전체' }, ...seriesItems()], ui.filter,
+    (id) => { ui.filter = id; if (id) ui.series = id; ctx.rerender(); });
+  const curFilter = () => (ui.filter ? { series: ui.filter } : null);
+
   function reviewScreen() {
-    const items = X.reviewItems(idx, ui.filter || null);
+    const items = X.reviewItems(idx, curFilter());
     const ro = readOnly();
-    const rs = X.reviewedStats(idx, ui.filter || null);
+    const rs = X.reviewedStats(idx, curFilter());
     const out = [
-      topBar('수분감 오답', () => go('home')),
+      topBar('오답 노트', () => go('home')),
       h('h1', { class: 'ox-h1' }, '다시 볼 문제'),
-      seg(filterItems(), ui.filter, (id) => { ui.filter = id; if (id) ui.book = id; ctx.rerender(); }, 'wide'),
+      filterChips(),
       h('p', { class: 'ox-lead' }, items.length
         ? `${items.length}문제 · 오래전에 틀린 문제가 위에 있어요.`
         : '다시 볼 문제가 없어요.'),
@@ -380,14 +432,14 @@ export function createOx(ctx) {
       const g = `${p.book}/${p.unit}`;
       if (g !== group) {
         group = g;
-        out.push(h('div', { class: 'ox-section' }, `${ui.filter ? '' : `${X.bookById(p.book).short} · `}${unitName(p.book, p.unit)}`));
+        out.push(h('div', { class: 'ox-section' }, `${X.bookLabel(p.book)} · ${unitName(p.book, p.unit)}`));
         card = h('section', { class: 'ox-card flush' });
         out.push(card);
       }
       const days = L.dayDiff(p.last.date, ctx.today());
       card.append(h('div', { class: 'ox-rv' },
         h('div', { class: 'ox-rv-main' },
-          h('span', { class: 'ox-rv-title' }, `STEP ${p.step} · ${p.num}번`, h('span', { class: 'ox-rv-ago' }, days <= 0 ? '오늘' : `${days}일 전`)),
+          h('span', { class: 'ox-rv-title' }, `${stepName(p.book, p.step)} · ${p.num}번`, h('span', { class: 'ox-rv-ago' }, days <= 0 ? '오늘' : `${days}일 전`)),
           historyEl(p)),
         ro ? null : h('div', { class: 'ox-rv-btns', role: 'group', 'aria-label': `${p.num}번 다시 본 결과` },
           ['O', 'T', 'X'].map((res) => h('button', {
@@ -401,11 +453,11 @@ export function createOx(ctx) {
   // ---------- 날짜별 기록 ----------
 
   function daysScreen() {
-    const list = X.dateList(idx, ui.filter || null);
+    const list = X.dateList(idx, curFilter());
     const out = [
-      topBar('수분감 오답', () => go('home')),
+      topBar('오답 노트', () => go('home')),
       h('h1', { class: 'ox-h1' }, '날짜별 기록'),
-      seg(filterItems(), ui.filter, (id) => { ui.filter = id; if (id) ui.book = id; ctx.rerender(); }, 'wide'),
+      filterChips(),
     ];
     if (!list.length) {
       out.push(h('p', { class: 'ox-lead' }, '아직 기록한 문제가 없어요.'));
@@ -422,20 +474,244 @@ export function createOx(ctx) {
     return out;
   }
 
+  // ---------- 책 추가·고치기 (학생이 추가한 책만) ----------
+
+  const newUnitId = () => `u${Math.random().toString(36).slice(2, 8)}`;
+
+  function openEditor(seriesId, subject = null) {
+    if (readOnly()) return;
+    const s = seriesId ? X.seriesById(seriesId) : null;
+    if (s && !s.custom) return;
+    const units = {};
+    for (const sub of X.SUBJECTS) units[sub.id] = (s?.units?.[sub.id] || []).map((u) => ({ ...u }));
+    ui.draft = {
+      id: s ? s.id : null,
+      name: s ? s.name : '',
+      subjects: s ? [...s.subjects] : [],
+      sections: s ? [...s.sections] : [...X.DEFAULT_SECTIONS],
+      units,
+      tab: subject || (s ? s.subjects[0] : null),
+      bulk: '',
+      busy: false,
+    };
+    ui.draft.initial = JSON.stringify(draftValue());
+    go('edit');
+  }
+
+  const draftValue = () => {
+    const d = ui.draft;
+    return { id: d.id, name: d.name, subjects: d.subjects, sections: d.sections, units: d.units };
+  };
+  const draftDirty = () => ui.draft && JSON.stringify(draftValue()) !== ui.draft.initial;
+
+  function leaveEditor() {
+    if (draftDirty() && !window.confirm('저장하지 않은 내용이 있어요. 그래도 나갈까요?')) return;
+    ui.draft = null;
+    go('home');
+  }
+
+  /** 지우려는 단원·구분에 기록이 있으면 묻기 */
+  function solvedIn(book, unitId, step = null) {
+    let n = 0;
+    for (const p of idx.probs.values()) {
+      if (p.book === book && (unitId == null || p.unit === unitId) && (step == null || p.step === step) && p.tries[0]?.round === 0) n++;
+    }
+    return n;
+  }
+
+  async function saveDraft() {
+    const d = ui.draft;
+    // 아래 '여러 단원 한 번에'에 적어 두고 추가를 안 눌렀으면 같이 넣는다
+    if (d.bulk.trim() && d.tab) addBulk();
+    const r = X.cleanSeries(draftValue(), { others: X.allSeries(), newId: newUnitId });
+    if (r.error) { ctx.toast(r.error, 3500); return; }
+    d.busy = true;
+    ctx.rerender();
+    try {
+      const { id } = await ctx.api('ox/books', { op: 'save', book: { id: d.id, ...r.value } });
+      const isNew = !d.id;
+      ui.draft = null;
+      ui.series = id;
+      ui.subjects[id] = d.tab && r.value.subjects.includes(d.tab) ? d.tab : r.value.subjects[0]; // 고치던 과목을 보여 준다
+      await ctx.refresh();
+      go('home');
+      ctx.toast(isNew ? `'${r.value.name}' 책을 추가했어요.` : '저장했어요.');
+    } catch (e) {
+      console.error(e);
+      d.busy = false;
+      ctx.rerender();
+      ctx.toast(e.message || '저장하지 못했어요. 인터넷 연결을 확인해 주세요.', 3500);
+    }
+  }
+
+  async function deleteBook() {
+    const d = ui.draft;
+    if (!ui.confirmDelete) {
+      ui.confirmDelete = true;
+      ctx.rerender();
+      setTimeout(() => { if (ui.confirmDelete) { ui.confirmDelete = false; ctx.rerender(); } }, 5000);
+      return;
+    }
+    ui.confirmDelete = false;
+    try {
+      await ctx.api('ox/books', { op: 'delete', id: d.id });
+      ui.draft = null;
+      ui.series = X.allSeries()[0].id;
+      await ctx.refresh();
+      go('home');
+      ctx.toast('책과 그 기록을 지웠어요.');
+    } catch (e) {
+      console.error(e);
+      ctx.toast(e.message || '지우지 못했어요.');
+    }
+  }
+
+  function addBulk() {
+    const d = ui.draft;
+    const names = d.bulk.split('\n').map((x) => x.trim()).filter(Boolean);
+    for (const name of names) d.units[d.tab].push({ id: newUnitId(), name });
+    d.bulk = '';
+    return names.length;
+  }
+
+  function textInput({ value, placeholder, maxLength, label, onInput, cls = 'ox-input' }) {
+    return h('input', {
+      class: cls, type: 'text', value, placeholder, maxLength, 'aria-label': label,
+      oninput: (e) => onInput(e.target.value),
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+    });
+  }
+
+  function editScreen() {
+    const d = ui.draft;
+    if (!d || readOnly()) { ui.screen = 'home'; return homeScreen(); }
+    if (d.tab && !d.subjects.includes(d.tab)) d.tab = d.subjects[0] || null;
+    if (!d.tab && d.subjects.length) d.tab = d.subjects[0];
+    const out = [
+      topBar('오답 노트', leaveEditor, { badge: false }),
+      h('h1', { class: 'ox-h1' }, d.id ? '책 고치기' : '책 추가'),
+    ];
+
+    out.push(h('section', { class: 'ox-card' },
+      h('div', { class: 'ox-label' }, '책 이름'),
+      textInput({ value: d.name, placeholder: '예) 쎈, 마플 시너지', maxLength: X.NAME_MAX, label: '책 이름', onInput: (v) => { d.name = v; } }),
+      h('p', { class: 'ox-hint' }, '진도표 할 일에 이 이름이 들어가 있으면 할 일 화면에서 바로 기록할 수 있어요.')));
+
+    out.push(h('section', { class: 'ox-card' },
+      h('div', { class: 'ox-label' }, '과목'),
+      h('p', { class: 'ox-hint ox-hint-top' }, '이 책에 있는 과목을 모두 골라요. 과목마다 한 권처럼 따로 기록해요.'),
+      h('div', { class: 'ox-toggles' }, X.SUBJECTS.map((s) => {
+        const on = d.subjects.includes(s.id);
+        return h('button', {
+          type: 'button', class: `ox-toggle${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false',
+          onclick: () => {
+            if (on && d.id && solvedIn(X.bookId(d.id, s.id)) && !window.confirm(`${s.name} 기록이 있어요. 과목을 빼면 기록이 안 보이게 돼요(다시 고르면 돌아와요). 뺄까요?`)) return;
+            d.subjects = on ? d.subjects.filter((x) => x !== s.id) : X.SUBJECTS.map((x) => x.id).filter((x) => x === s.id || d.subjects.includes(x));
+            if (!on) d.tab = s.id;
+            ctx.rerender();
+          },
+        }, on ? '✓ ' : '', s.name);
+      }))));
+
+    const secCard = h('section', { class: 'ox-card' },
+      h('div', { class: 'ox-label' }, '구분'),
+      h('p', { class: 'ox-hint ox-hint-top' }, '단원 안에서 문제가 나뉘는 이름이에요. 수분감은 STEP 1·2, 쎈은 A·B·C처럼요.'),
+      h('div', { class: 'ox-presets' }, SECTION_PRESETS.map((p) => h('button', {
+        type: 'button', class: 'ox-preset',
+        onclick: () => {
+          const removed = d.id ? d.sections.slice(p.value.length).map((_, i) => p.value.length + i + 1) : [];
+          if (removed.some((s) => d.subjects.some((sub) => solvedIn(X.bookId(d.id, sub), null, s)))
+            && !window.confirm('빠지는 구분에 기록이 있어요. 기록이 안 보이게 돼요(다시 늘리면 돌아와요). 바꿀까요?')) return;
+          d.sections = [...p.value];
+          ctx.rerender();
+        },
+      }, p.label))));
+    d.sections.forEach((name, i) => {
+      const lastOne = i === d.sections.length - 1 && d.sections.length > 1;
+      secCard.append(h('div', { class: 'ox-editrow' },
+        h('span', { class: 'ox-editno' }, i + 1),
+        textInput({ value: name, placeholder: `구분 ${i + 1}`, maxLength: X.SECTION_MAX, label: `구분 ${i + 1} 이름`, onInput: (v) => { d.sections[i] = v; } }),
+        lastOne ? h('button', {
+          type: 'button', class: 'ox-del', 'aria-label': '이 구분 빼기',
+          onclick: () => {
+            if (d.id && d.subjects.some((sub) => solvedIn(X.bookId(d.id, sub), null, i + 1))
+              && !window.confirm(`'${name}' 구분에 기록이 있어요. 빼면 기록이 안 보이게 돼요(다시 늘리면 돌아와요). 뺄까요?`)) return;
+            d.sections.pop();
+            ctx.rerender();
+          },
+        }, '×') : h('span', { class: 'ox-del-space' })));
+    });
+    if (d.sections.length < X.MAX_SECTIONS) {
+      secCard.append(h('button', { type: 'button', class: 'ox-btn soft small', onclick: () => { d.sections.push(''); ctx.rerender(); } }, '+ 구분 추가'));
+    }
+    secCard.append(h('p', { class: 'ox-hint' }, '기록이 섞이지 않도록 맨 끝 구분만 뺄 수 있어요. 이름은 언제든 고쳐도 돼요.'));
+    out.push(secCard);
+
+    const unitCard = h('section', { class: 'ox-card' }, h('div', { class: 'ox-label' }, '단원'));
+    if (!d.subjects.length) {
+      unitCard.append(h('p', { class: 'ox-hint ox-hint-top' }, '과목을 먼저 골라 주세요.'));
+    } else {
+      if (d.subjects.length > 1) {
+        unitCard.append(seg(d.subjects.map((id) => ({ id, label: `${X.subjectById(id).short} ${d.units[id].filter((u) => u.name.trim()).length}` })), d.tab,
+          (id) => { d.tab = id; ctx.rerender(); }));
+      }
+      const list = d.units[d.tab];
+      if (!list.length) unitCard.append(h('p', { class: 'ox-hint ox-hint-top' }, `${X.subjectById(d.tab).name} 단원을 목차 순서대로 적어 주세요.`));
+      list.forEach((u, i) => {
+        unitCard.append(h('div', { class: 'ox-editrow' },
+          h('span', { class: 'ox-editno' }, i + 1),
+          textInput({ value: u.name, placeholder: '단원 이름', maxLength: X.UNIT_NAME_MAX, label: `단원 ${i + 1} 이름`, onInput: (v) => { u.name = v; } }),
+          h('button', {
+            type: 'button', class: 'ox-del', 'aria-label': '이 단원 빼기',
+            onclick: () => {
+              const n = d.id ? solvedIn(X.bookId(d.id, d.tab), u.id) : 0;
+              if (n && !window.confirm(`'${u.name}'에 기록한 문제가 ${n}개 있어요. 단원을 빼면 그 기록이 안 보이게 돼요. 뺄까요?`)) return;
+              list.splice(i, 1);
+              ctx.rerender();
+            },
+          }, '×')));
+      });
+      unitCard.append(
+        h('button', { type: 'button', class: 'ox-btn soft small', onclick: () => { list.push({ id: newUnitId(), name: '' }); ctx.rerender(); } }, '+ 단원 추가'),
+        h('div', { class: 'ox-label sub' }, '여러 단원 한 번에'),
+        h('textarea', {
+          class: 'ox-input ox-bulk', rows: 4, value: d.bulk, 'aria-label': '여러 단원 한 번에',
+          placeholder: '한 줄에 하나씩\n예)\n다항식의 연산\n나머지정리',
+          oninput: (e) => { d.bulk = e.target.value; },
+        }),
+        h('button', {
+          type: 'button', class: 'ox-btn soft small',
+          onclick: () => { const n = addBulk(); if (n) { ctx.rerender(); ctx.toast(`단원 ${n}개를 넣었어요.`); } },
+        }, '목록에 넣기'));
+    }
+    out.push(unitCard);
+
+    out.push(h('div', { class: 'ox-actions' },
+      h('button', { type: 'button', class: 'ox-btn gray', onclick: leaveEditor }, '취소'),
+      h('button', { type: 'button', class: 'ox-btn', disabled: d.busy, onclick: saveDraft }, d.busy ? '저장 중…' : d.id ? '저장' : '책 추가')));
+    if (d.id) {
+      out.push(h('section', { class: 'ox-card', style: 'margin-top:24px' },
+        h('div', { class: 'ox-label' }, '책 지우기'),
+        h('p', { class: 'ox-hint ox-hint-top' }, '이 책과 지금까지 기록한 O/X가 모두 지워져요. 되돌릴 수 없어요.'),
+        h('button', { type: 'button', class: 'ox-btn danger', onclick: deleteBook }, ui.confirmDelete ? '한 번 더 누르면 지워져요' : '책 지우기')));
+    }
+    return out;
+  }
+
   // ---------- 바깥에 내보내는 것 ----------
 
   function render(area) {
     area.textContent = '';
-    const screens = { home: homeScreen, unit: unitScreen, review: reviewScreen, days: daysScreen };
+    const screens = { home: homeScreen, unit: unitScreen, review: reviewScreen, days: daysScreen, edit: editScreen };
     const kids = (screens[ui.screen] || homeScreen)();
     area.append(h('div', { class: `ox ox-${ui.screen}` }, kids));
   }
 
-  /** 할 일 화면의 수분감 항목에 붙는 그날 기록 줄 */
+  /** 할 일 화면의 책 항목에 붙는 그날 기록 줄 */
   function taskLine(task, date, { asText = false } = {}) {
-    const book = X.matchBook(task.s, task.t);
-    if (book === null) return null;
-    const c = X.dayStats(idx, date, book || null);
+    const m = X.matchBook(task.s, task.t);
+    if (!m) return null;
+    const c = X.dayStats(idx, date, m.book ? { book: m.book } : { series: m.series });
     const text = c.solved
       ? [`이날 푼 문제 ${c.solved}`, c.X ? ` · ✕ ${c.X}` : '', c.T ? ` · △ ${c.T}` : '']
       : ['이날 기록한 문제 없음'];
@@ -445,7 +721,8 @@ export function createOx(ctx) {
       h('button', {
         class: 'ox-taskbtn', type: 'button',
         onclick: () => {
-          Object.assign(ui, { screen: 'home', unit: null, from: date, date, book: book || ui.book });
+          if (m.book) ui.subjects[m.series] = X.parseBook(m.book).subject;
+          Object.assign(ui, { screen: 'home', unit: null, from: date, date, series: m.series, draft: null });
           ctx.openTab();
         },
       }, 'O/X 기록 ›'));

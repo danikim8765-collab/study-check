@@ -44,12 +44,23 @@ CREATE TABLE IF NOT EXISTS login_fails (
 );
 CREATE INDEX IF NOT EXISTS login_fails_at ON login_fails (at);
 
--- 수분감 O/△/X 기록 (학생이 직접 남김. 부모님 체크·보상과는 따로)
+-- 오답 O/△/X 기록 (학생이 직접 남김. 부모님 체크·보상과는 따로)
 -- 서버가 처음 쓸 때 자동으로 만들기도 한다 (functions/api/[[route]].js 의 OX_SCHEMA)
+-- 학생이 추가한 책 (기본 책 수분감·뉴런·시냅스는 public/books.js)
+CREATE TABLE IF NOT EXISTS ox_books (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  subjects TEXT NOT NULL,        -- ["algebra","stats"]
+  sections TEXT NOT NULL,        -- ["A","B","C"]
+  units TEXT NOT NULL,           -- {"algebra":[{"id":"u1","name":"다항식"}], ...}
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ox_steps (
-  book TEXT NOT NULL,
+  book TEXT NOT NULL,            -- 책id-과목id (예: sbg-algebra)
   unit TEXT NOT NULL,
-  step INTEGER NOT NULL,         -- 1 | 2
+  step INTEGER NOT NULL,         -- 구분 순서 1부터 (수분감: 1 = STEP 1, 2 = STEP 2)
   count INTEGER NOT NULL,        -- 문제 수
   start INTEGER NOT NULL,        -- 시작 번호
   updated_at INTEGER NOT NULL,

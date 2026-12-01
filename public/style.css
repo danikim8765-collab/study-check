@@ -434,3 +434,44 @@ button.ox-cell:active { transform: scale(.93); }
 .toast-act { border: 0; background: none; color: #6fb1ff; font-weight: 800; font-size: 15px; padding: 4px 2px; flex: none; }
 /* 표시 고르기 막대가 떠 있을 때는 알림을 그 위로 */
 body:has(#view-ox:not([hidden]) .ox-brushbar) .toast { bottom: calc(146px + env(safe-area-inset-bottom)); }
+
+/* 책 고르기 (가로로 밀림) */
+.ox-chips {
+  display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 12px; padding: 2px 16px 4px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.ox-chips::-webkit-scrollbar { display: none; }
+.ox-chip {
+  flex: none; border: 0; border-radius: 999px; padding: 9px 16px; font-size: 15px; font-weight: 700;
+  background: var(--card); color: var(--sub); box-shadow: var(--shadow); white-space: nowrap;
+}
+.ox-chip.on { background: var(--text); color: var(--card); }
+.ox-chip.add { background: transparent; color: var(--primary); box-shadow: inset 0 0 0 1.5px var(--primary-soft); }
+
+/* 책 추가·고치기 */
+.ox-label { font-size: 17px; font-weight: 800; margin-bottom: 10px; letter-spacing: -0.02em; }
+.ox-label.sub { font-size: 14px; font-weight: 700; color: var(--sub); margin: 18px 0 6px; }
+.ox-hint-top { margin: -4px 0 12px; }
+.ox-input {
+  width: 100%; border: 0; background: var(--fill); color: var(--text); border-radius: 12px;
+  padding: 12px 14px; font-size: 17px; min-width: 0;
+}
+.ox-input:focus { outline: 2px solid var(--primary); outline-offset: 0; }
+.ox-bulk { resize: vertical; line-height: 1.5; font-size: 16px; }
+.ox-toggles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ox-toggle {
+  border: 0; border-radius: 12px; padding: 12px 4px; font-size: 15px; font-weight: 700;
+  background: var(--fill); color: var(--sub); min-height: 48px; word-break: keep-all;
+}
+.ox-toggle.on { background: var(--primary-soft); color: var(--primary); }
+.ox-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.ox-preset { border: 0; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; background: var(--fill); color: var(--sub); }
+.ox-editrow { display: grid; grid-template-columns: 22px 1fr 40px; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ox-editno { font-size: 13px; font-weight: 700; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.ox-del { border: 0; border-radius: 10px; height: 44px; background: var(--bad-soft); color: var(--bad); font-size: 18px; }
+.ox-btn.small { min-height: 38px; padding: 8px 14px; font-size: 14px; margin-top: 4px; }
+.ox-btn.gray { background: var(--line); color: var(--text); }
+.ox-btn.danger { background: var(--bad-soft); color: var(--bad); width: 100%; }
+.ox-btn:disabled { opacity: .5; }
+.ox-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 16px; }
+.ox-actions .ox-btn { min-height: 54px; font-size: 17px; border-radius: 16px; }

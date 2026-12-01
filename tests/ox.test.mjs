@@ -1,34 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as X from '../public/ox.js';
-import { BOOKS } from '../public/books.js';
+import { SERIES } from '../public/books.js';
 
 // 목차가 아직 없으니 테스트용 단원을 넣는다
-BOOKS[0].units.push({ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' });
-BOOKS[2].units.push({ id: 's1', name: '경우의 수' });
+SERIES[0].units.algebra.push({ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' });
+SERIES[0].units.stats.push({ id: 's1', name: '경우의 수' });
+SERIES[1].units.algebra.push({ id: 'n1', name: '지수' });
 
+const A = 'sbg-algebra';
 const raw = {
-  steps: [['algebra', 'a1', 1, 5, 1], ['algebra', 'a1', 2, 4, 6], ['stats', 's1', 1, 3, 1]],
+  steps: [[A, 'a1', 1, 5, 1], [A, 'a1', 2, 4, 6], ['sbg-stats', 's1', 1, 3, 1], ['neuron-algebra', 'n1', 1, 3, 1]],
   marks: [
-    ['algebra', 'a1', 1, 1, 0, 'O', '2027-01-04', 1],
-    ['algebra', 'a1', 1, 2, 0, 'X', '2027-01-04', 1],
-    ['algebra', 'a1', 1, 3, 0, 'T', '2027-01-04', 1],
-    ['algebra', 'a1', 2, 6, 0, 'X', '2027-01-05', 1],
-    ['algebra', 'a1', 2, 6, 1, 'O', '2027-01-12', 1], // 다시 봐서 맞힘
-    ['algebra', 'a1', 2, 7, 0, 'X', '2027-01-05', 1],
-    ['algebra', 'a1', 2, 7, 1, 'T', '2027-01-12', 1], // 다시 봤는데 △
-    ['algebra', 'a1', 1, 99, 0, 'X', '2027-01-05', 1], // 문제 수 밖 번호 → 세지 않음
-    ['stats', 's1', 1, 1, 0, 'X', '2027-01-03', 1],
+    [A, 'a1', 1, 1, 0, 'O', '2027-01-04', 1],
+    [A, 'a1', 1, 2, 0, 'X', '2027-01-04', 1],
+    [A, 'a1', 1, 3, 0, 'T', '2027-01-04', 1],
+    [A, 'a1', 2, 6, 0, 'X', '2027-01-05', 1],
+    [A, 'a1', 2, 6, 1, 'O', '2027-01-12', 1], // 다시 봐서 맞힘
+    [A, 'a1', 2, 7, 0, 'X', '2027-01-05', 1],
+    [A, 'a1', 2, 7, 1, 'T', '2027-01-12', 1], // 다시 봤는데 △
+    [A, 'a1', 1, 99, 0, 'X', '2027-01-05', 1], // 문제 수 밖 번호 → 세지 않음
+    [A, 'a1', 3, 1, 0, 'X', '2027-01-05', 1],  // 없는 구분(STEP 3) → 세지 않음
+    ['sbg-stats', 's1', 1, 1, 0, 'X', '2027-01-03', 1],
+    ['neuron-algebra', 'n1', 1, 1, 0, 'X', '2027-01-04', 1],
   ],
 };
 
-test('수분감 할 일 알아보기', () => {
-  assert.equal(X.matchBook('수학', '수분감 대수 p.30~45'), 'algebra');
-  assert.equal(X.matchBook('', '수분감 미적Ⅰ 2단원'), 'calc1');
-  assert.equal(X.matchBook('수분감 확통', '경우의 수'), 'stats');
-  assert.equal(X.matchBook('수학', '수 분 감 확률'), 'stats');
-  assert.equal(X.matchBook('수학', '수분감 STEP 2'), '');      // 책 모름
-  assert.equal(X.matchBook('수학', '쎈 B단계 대수'), null);    // 수분감 아님
+test('기본 책: 수분감·뉴런·시냅스, 각각 대수·미적Ⅰ·확통', () => {
+  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스']);
+  for (const s of X.allSeries()) assert.deepEqual(s.subjects, ['algebra', 'calc1', 'stats']);
+  assert.equal(X.bookLabel('synapse-calc1'), '시냅스 미적Ⅰ');
+  assert.deepEqual(X.sectionsOf('neuron-stats'), ['STEP 1', 'STEP 2']);
+  assert.equal(X.bookInfo('nope-algebra'), null);
+});
+
+test('할 일에서 책 알아보기', () => {
+  assert.deepEqual(X.matchBook('수학', '수분감 대수 p.30~45'), { series: 'sbg', book: 'sbg-algebra' });
+  assert.deepEqual(X.matchBook('', '뉴런 미적Ⅰ 2강'), { series: 'neuron', book: 'neuron-calc1' });
+  assert.deepEqual(X.matchBook('시냅스 확통', '경우의 수'), { series: 'synapse', book: 'synapse-stats' });
+  assert.deepEqual(X.matchBook('수학', '수 분 감 확률'), { series: 'sbg', book: 'sbg-stats' });
+  assert.deepEqual(X.matchBook('수학', '수분감 STEP 2'), { series: 'sbg', book: null }); // 과목 모름
+  assert.equal(X.matchBook('수학', '쎈 B단계 대수'), null);                              // 아직 없는 책
 });
 
 test('번호 깔기: 시작 번호부터 문제 수만큼', () => {
@@ -36,56 +48,93 @@ test('번호 깔기: 시작 번호부터 문제 수만큼', () => {
   assert.deepEqual(X.stepNums({ count: 0, start: 1 }), []);
 });
 
-test('단원·책 통계는 첫 결과만, 문제 수 안의 번호만 센다', () => {
+test('단원·책 통계는 첫 결과만, 문제 수·구분 안의 번호만 센다', () => {
   const idx = X.buildIndex(raw);
-  const u = X.unitStats(idx, 'algebra', 'a1');
+  const u = X.unitStats(idx, A, 'a1');
   assert.equal(u.total, 9);
   assert.deepEqual([u.solved, u.O, u.T, u.X], [5, 1, 1, 3]);
   assert.deepEqual([u.steps[1].solved, u.steps[2].solved], [3, 2]);
-  const b = X.bookStats(idx, 'algebra');
+  const b = X.bookStats(idx, A);
   assert.equal(b.total, 9); // a2는 문제 수를 아직 안 적음
   assert.equal(X.accuracy(b), 20);
 });
 
-test('날짜별: 그날 처음 푼 문제', () => {
+test('날짜별: 그날 처음 푼 문제, 책별로 거르기', () => {
   const idx = X.buildIndex(raw);
-  assert.deepEqual(X.dayStats(idx, '2027-01-04'), { solved: 3, O: 1, T: 1, X: 1 });
-  assert.equal(X.dayStats(idx, '2027-01-05', 'algebra').solved, 2);
+  assert.deepEqual(X.dayStats(idx, '2027-01-04'), { solved: 4, O: 1, T: 1, X: 2 });
+  assert.equal(X.dayStats(idx, '2027-01-04', { series: 'sbg' }).solved, 3);
+  assert.equal(X.dayStats(idx, '2027-01-04', { book: 'neuron-algebra' }).solved, 1);
   assert.equal(X.dayStats(idx, '2027-01-12').solved, 0); // 다시 본 날은 새로 푼 문제가 아님
-  assert.deepEqual(X.dateList(idx).map((d) => [d.date, d.solved]), [['2027-01-05', 2], ['2027-01-04', 3], ['2027-01-03', 1]]);
+  assert.deepEqual(X.dateList(idx, { series: 'sbg' }).map((d) => [d.date, d.solved]), [['2027-01-05', 2], ['2027-01-04', 3], ['2027-01-03', 1]]);
 });
 
 test('다시 볼 문제: 마지막 결과가 ✕·△, 오래된 것부터', () => {
   const idx = X.buildIndex(raw);
   const items = X.reviewItems(idx);
-  assert.deepEqual(items.map((p) => `${p.book}/${p.step}/${p.num}`), ['stats/1/1', 'algebra/1/2', 'algebra/1/3', 'algebra/2/7']);
-  assert.equal(X.reviewItems(idx, 'algebra').length, 3);
+  assert.deepEqual(items.map((p) => `${p.book}/${p.step}/${p.num}`),
+    ['sbg-stats/1/1', 'sbg-algebra/1/2', 'sbg-algebra/1/3', 'neuron-algebra/1/1', 'sbg-algebra/2/7']);
+  assert.equal(X.reviewItems(idx, { book: A }).length, 3);
+  assert.equal(X.reviewItems(idx, { series: 'neuron' }).length, 1);
   assert.deepEqual(X.reviewedStats(idx), { reviewed: 2, fixed: 1 });
-  assert.equal(X.nextRound(X.problem(idx, 'algebra', 'a1', 2, 7)), 2);
+  assert.equal(X.nextRound(X.problem(idx, A, 'a1', 2, 7)), 2);
 });
 
 test('아직 안 보낸 변경 덮어쓰기', () => {
   let r = X.applyChanges(raw, [
-    { t: 'mark', book: 'algebra', unit: 'a1', step: 1, num: 4, round: 0, res: 'X', date: '2027-01-06' },
-    { t: 'mark', book: 'algebra', unit: 'a1', step: 1, num: 2, round: 0, res: 'O', date: '2027-01-04' },
-    { t: 'step', book: 'algebra', unit: 'a2', step: 1, count: 10, start: 1 },
+    { t: 'mark', book: A, unit: 'a1', step: 1, num: 4, round: 0, res: 'X', date: '2027-01-06' },
+    { t: 'mark', book: A, unit: 'a1', step: 1, num: 2, round: 0, res: 'O', date: '2027-01-04' },
+    { t: 'step', book: A, unit: 'a2', step: 1, count: 10, start: 1 },
   ]);
   let idx = X.buildIndex(r);
-  assert.equal(X.problem(idx, 'algebra', 'a1', 1, 4).tries[0].res, 'X');
-  assert.equal(X.problem(idx, 'algebra', 'a1', 1, 2).tries[0].res, 'O');
-  assert.equal(X.stepInfo(idx, 'algebra', 'a2', 1).count, 10);
-  // 처음 기록을 지우면 다시 본 기록도 같이 지워짐
-  r = X.applyChanges(raw, [{ t: 'mark', book: 'algebra', unit: 'a1', step: 2, num: 7, round: 0, res: null }]);
+  assert.equal(X.problem(idx, A, 'a1', 1, 4).tries[0].res, 'X');
+  assert.equal(X.problem(idx, A, 'a1', 1, 2).tries[0].res, 'O');
+  assert.equal(X.stepInfo(idx, A, 'a2', 1).count, 10);
+  r = X.applyChanges(raw, [{ t: 'mark', book: A, unit: 'a1', step: 2, num: 7, round: 0, res: null }]);
   idx = X.buildIndex(r);
-  assert.equal(X.problem(idx, 'algebra', 'a1', 2, 7), null);
+  assert.equal(X.problem(idx, A, 'a1', 2, 7), null); // 다시 본 기록도 같이 지워짐
   assert.equal(r.marks.filter((m) => m[3] === 7).length, 0);
-  // 다시 본 기록만 지우기
-  r = X.applyChanges(raw, [{ t: 'mark', book: 'algebra', unit: 'a1', step: 2, num: 6, round: 1, res: null }]);
-  assert.equal(X.reviewItems(X.buildIndex(r), 'algebra').length, 4);
+  r = X.applyChanges(raw, [{ t: 'mark', book: A, unit: 'a1', step: 2, num: 6, round: 1, res: null }]);
+  assert.equal(X.reviewItems(X.buildIndex(r), { book: A }).length, 4);
 });
 
 test('목차에서 빠진 단원의 기록은 세지 않음', () => {
-  const idx = X.buildIndex({ steps: [['algebra', 'zz', 1, 3, 1]], marks: [['algebra', 'zz', 1, 1, 0, 'X', '2027-01-04', 1]] });
+  const idx = X.buildIndex({ steps: [[A, 'zz', 1, 3, 1]], marks: [[A, 'zz', 1, 1, 0, 'X', '2027-01-04', 1]] });
   assert.equal(X.reviewItems(idx).length, 0);
   assert.equal(X.dayStats(idx, '2027-01-04').solved, 0);
+});
+
+test('추가한 책: 과목·구분·단원, 할 일 연결', () => {
+  X.setCustomSeries([
+    { id: 'c1', name: '쎈', subjects: ['algebra', 'calc1'], sections: ['A', 'B', 'C'], units: { algebra: [{ id: 'u1', name: '다항식' }], calc1: [], stats: [{ id: 'u9', name: '옛 단원' }] } },
+    { id: 'c2', name: '마플 확통', subjects: ['stats'], sections: ['문제'], units: { stats: [{ id: 'u1', name: '순열' }] } },
+    { id: 'c3', name: '수분감 확통 N제', subjects: ['stats'], sections: ['문제'], units: {} },
+  ]);
+  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '쎈', '마플 확통', '수분감 확통 N제']);
+  assert.deepEqual(X.sectionsOf('c1-algebra'), ['A', 'B', 'C']);
+  assert.equal(X.bookInfo('c1-stats'), null); // 고르지 않은 과목
+  assert.deepEqual(X.matchBook('수학', '쎈 대수 B단계 p.30'), { series: 'c1', book: 'c1-algebra' });
+  assert.deepEqual(X.matchBook('수학', '쎈 p.30'), { series: 'c1', book: null });
+  assert.deepEqual(X.matchBook('수학', '마플확통 순열'), { series: 'c2', book: 'c2-stats' }); // 과목 하나면 바로 그 책
+  assert.deepEqual(X.matchBook('', '수분감 확통 N제 3회'), { series: 'c3', book: 'c3-stats' }); // 긴 이름 먼저
+  const idx = X.buildIndex({ steps: [['c1-algebra', 'u1', 3, 2, 1]], marks: [['c1-algebra', 'u1', 3, 1, 0, 'X', '2027-01-04', 1]] });
+  assert.equal(X.unitStats(idx, 'c1-algebra', 'u1').steps[3].X, 1); // C 구분
+  assert.equal(X.reviewItems(idx, { series: 'c1' }).length, 1);
+  X.setCustomSeries([]);
+});
+
+test('추가한 책 검사', () => {
+  let n = 0;
+  const newId = () => `g${n++}`;
+  const ok = X.cleanSeries({ name: '  쎈  ', subjects: ['calc1', 'algebra', 'zz'], sections: ['A', ' B ', ''], units: { algebra: [{ name: '다항식' }, { id: 'keep', name: ' 방정식 ' }, { name: ' ' }] } }, { newId });
+  assert.deepEqual(ok.value, {
+    name: '쎈', subjects: ['algebra', 'calc1'], sections: ['A', 'B'],
+    units: { algebra: [{ id: 'g0', name: '다항식' }, { id: 'keep', name: '방정식' }], calc1: [], stats: [] },
+  });
+  const err = (input) => X.cleanSeries({ name: '쎈', subjects: ['algebra'], sections: ['A'], ...input }, { newId }).error;
+  assert.match(err({ name: '' }), /이름/);
+  assert.match(err({ name: '수 분감' }), /이미 있어요/);   // 기본 책과 겹침
+  assert.match(err({ subjects: [] }), /과목/);
+  assert.match(err({ sections: [] }), /구분/);
+  assert.match(err({ sections: ['1', '2', '3', '4', '5', '6', '7'] }), /6개/);
+  assert.match(err({ name: 'x'.repeat(21) }), /20자/);
 });
