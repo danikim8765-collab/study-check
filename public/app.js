@@ -1,14 +1,4 @@
-import { firebaseConfig } from './firebase-config.js';
 import * as L from './logic.js';
-import {
-  initializeApp, getAuth, connectAuthEmulator, signInWithEmailAndPassword,
-  createUserWithEmailAndPassword, onAuthStateChanged, signOut,
-  getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, setDoc,
-  writeBatch, serverTimestamp, deleteField, query, orderBy, limit, addDoc, updateDoc,
-} from './vendor/firebase.js';
-
-// 부모님 계정은 이메일 대신 이 고정 주소 + 비밀번호로 만든다 (메일은 보내지 않음)
-const PARENT_EMAIL = 'parent@example.com';
 
 const $ = (id) => document.getElementById(id);
 
@@ -39,13 +29,16 @@ function toast(msg, ms = 2600) {
 
 // ---------------- 상태 ----------------
 
+const TOKEN_KEY = 'studycheck.parentToken';
+const POLL_MS = Number(new URLSearchParams(location.search).get('poll')) || 10000;
+
 const state = {
-  loaded: { plan: false, checks: false, parent: false, requests: false },
+  loaded: false,
   planDays: {},
   checks: {},
-  parentMeta: null,
+  parentSetAt: null,
   requests: [],
-  user: null,
+  isParent: false,
   view: 'day',
   date: null,
   today: L.todayKST(),
@@ -53,74 +46,93 @@ const state = {
   confirmKey: null,
 };
 
-const isParent = () => !!(state.user && state.parentMeta && state.parentMeta.uid === state.user.uid);
+const isParent = () => state.isParent;
 const planDates = () => Object.keys(state.planDays).sort();
 const hasPlan = () => planDates().length > 0;
 const pendingRequests = () => state.requests.filter((r) => r.status === 'pending');
 
-// ---------------- Firebase ----------------
+// ---------------- 서버 통신 ----------------
 
-let auth, db, planRef, checksRef, parentRef, requestsCol;
+function getToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+}
+function setToken(t) {
+  try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch { /* 저장 불가 */ }
+}
+
+class ApiError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+
+async function api(path, body) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  let res;
+  try {
+    res = await fetch(`api/${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError(0, 'network', '인터넷 연결을 확인해 주세요.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error || 'error', data.message || '문제가 생겼어요.');
+  return data;
+}
+
+let lastStateJson = '';
+let refreshing = null;
+let mutationSeq = 0; // 저장 중에 받아온 옛날 상태로 화면이 되돌아가지 않게
+
+/** 서버에서 최신 상태를 받아와서, 바뀐 게 있을 때만 다시 그린다 */
+function refresh() {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    try {
+      const seq = mutationSeq;
+      const data = await api('state');
+      if (seq !== mutationSeq) { setTimeout(refresh, 300); return; }
+      const { today, ...rest } = data;
+      const j = JSON.stringify(rest);
+      if (j === lastStateJson && state.loaded) return;
+      const planChanged = !state.loaded || JSON.stringify(state.planDays) !== JSON.stringify(data.plan);
+      const onlyChecks = state.loaded && !planChanged
+        && JSON.stringify(state.requests) === JSON.stringify(data.requests)
+        && state.isParent === data.isParent && state.parentSetAt === data.parentSetAt;
+      lastStateJson = j;
+      state.planDays = data.plan || {};
+      state.checks = data.checks || {};
+      state.parentSetAt = data.parentSetAt;
+      state.requests = data.requests || [];
+      if (state.isParent && !data.isParent && getToken()) setToken(''); // 세션이 끊김
+      state.isParent = data.isParent;
+      state.loaded = true;
+      render({ keepPlan: onlyChecks });
+    } catch (e) {
+      console.error(e);
+      if (!state.loaded) {
+        $('loading').hidden = false;
+        $('loading').textContent = '데이터를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
+      }
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
 
 function start() {
-  if (!firebaseConfig) {
-    $('loading').textContent = '';
-    $('loading').append(
-      h('b', null, 'Firebase 설정이 아직 안 됐어요.'),
-      h('br'),
-      'firebase-config.js에 설정값을 넣으면 앱이 동작해요.',
-    );
-    return;
-  }
-  const app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = getFirestore(app);
-  if (new URLSearchParams(location.search).has('emu')) {
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-    connectFirestoreEmulator(db, '127.0.0.1', 8080);
-  }
-  planRef = doc(db, 'state', 'plan');
-  checksRef = doc(db, 'state', 'checks');
-  parentRef = doc(db, 'meta', 'parent');
-  requestsCol = collection(db, 'requests');
-
-  const fail = (err) => {
-    console.error(err);
-    $('loading').hidden = false;
-    $('loading').textContent = '데이터를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
-  };
-  const opts = { serverTimestamps: 'estimate' };
-
-  onSnapshot(planRef, (s) => {
-    state.planDays = (s.exists() && s.data(opts).days) || {};
-    state.loaded.plan = true;
-    render();
-  }, fail);
-  onSnapshot(checksRef, (s) => {
-    state.checks = (s.exists() && s.data(opts).c) || {};
-    state.loaded.checks = true;
-    render({ keepPlan: true });
-  }, fail);
-  onSnapshot(parentRef, (s) => {
-    state.parentMeta = s.exists() ? s.data(opts) : null;
-    state.loaded.parent = true;
-    render();
-  }, fail);
-  onSnapshot(query(requestsCol, orderBy('createdAt', 'desc'), limit(60)), (s) => {
-    state.requests = s.docs.map((d) => ({ id: d.id, ...d.data(opts) }));
-    state.loaded.requests = true;
-    render();
-  }, fail);
-  onAuthStateChanged(auth, (u) => {
-    state.user = u;
-    render();
-  });
-
-  setTimeout(() => {
-    if (!Object.values(state.loaded).every(Boolean)) {
-      $('loading').textContent = '연결이 느려요. 인터넷 연결을 확인하고 새로고침해 주세요.';
-    }
-  }, 10000);
+  refresh();
+  // 다른 폰에서 바뀐 내용을 10초마다 확인 (화면이 켜져 있을 때만)
+  setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+  window.addEventListener('focus', () => refresh());
+  window.addEventListener('pageshow', () => refresh());
 
   // 자정이 지나면 '오늘'을 바꾼다
   setInterval(() => {
@@ -132,7 +144,7 @@ function start() {
 // ---------------- 렌더링 ----------------
 
 function render({ keepPlan = false } = {}) {
-  if (!Object.values(state.loaded).every(Boolean)) return;
+  if (!state.loaded) return;
   $('loading').hidden = true;
   state.today = L.todayKST();
   const dates = planDates();
@@ -279,14 +291,24 @@ function renderDay() {
 async function toggleCheck(date, id, on, btn) {
   if (!isParent()) return;
   if (date > L.todayKST()) { toast('아직 오지 않은 날이에요'); return; }
-  btn.classList.add('pending');
+  // 먼저 화면에 반영하고 서버에 저장 (실패하면 되돌림)
+  const day = (state.checks[date] ||= {});
+  const prev = day[id];
+  if (on) day[id] = Date.now(); else delete day[id];
+  render({ keepPlan: true });
+  mutationSeq++;
   try {
-    await setDoc(checksRef, { c: { [date]: { [id]: on ? Date.now() : deleteField() } } }, { merge: true });
+    await api('check', { date, taskId: id, on });
+    mutationSeq++;
   } catch (e) {
     console.error(e);
-    toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요.');
-    btn.classList.remove('pending');
+    mutationSeq++;
+    if (prev) day[id] = prev; else delete day[id];
+    toast(e.message || '저장하지 못했어요. 인터넷 연결을 확인해 주세요.');
+    render({ keepPlan: true });
   }
+  lastStateJson = '';
+  refresh();
 }
 
 function renderHistory() {
@@ -387,8 +409,8 @@ function fullPlanDetails(days, label) {
 const STATUS = { pending: '승인 대기', approved: '승인됨', rejected: '거절됨', cancelled: '취소됨' };
 
 function fmtTime(ts) {
-  if (!ts || !ts.toDate) return '';
-  return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(ts.toDate());
+  if (!ts) return '';
+  return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ts));
 }
 
 function requestCard(req) {
@@ -450,35 +472,24 @@ function requestCard(req) {
 async function decide(req, status) {
   if (!isParent()) return;
   try {
-    const batch = writeBatch(db);
-    if (status === 'approved') {
-      if (req.kind === 'initial') {
-        batch.set(planRef, { days: req.days, updatedAt: serverTimestamp() });
-      } else {
-        const patch = {};
-        for (const [d, tasks] of Object.entries(req.days || {})) {
-          patch[d] = tasks && tasks.length ? tasks : deleteField();
-        }
-        batch.set(planRef, { days: patch, updatedAt: serverTimestamp() }, { merge: true });
-      }
-    }
-    batch.update(doc(db, 'requests', req.id), { status, decidedAt: serverTimestamp() });
-    await batch.commit();
+    await api(`requests/${req.id}/decide`, { status });
     toast(status === 'approved' ? '승인했어요. 진도표에 반영됐어요.' : '거절했어요.');
   } catch (e) {
     console.error(e);
-    toast('처리하지 못했어요. 새로고침 후 다시 해 주세요.');
+    toast(e.message || '처리하지 못했어요. 새로고침 후 다시 해 주세요.');
   }
+  await refresh();
 }
 
 async function cancelRequest(req) {
   try {
-    await updateDoc(doc(db, 'requests', req.id), { status: 'cancelled', decidedAt: serverTimestamp() });
+    await api(`requests/${req.id}/cancel`, {});
     toast('요청을 취소했어요.');
   } catch (e) {
     console.error(e);
-    toast('취소하지 못했어요.');
+    toast(e.message || '취소하지 못했어요.');
   }
+  await refresh();
 }
 
 // ---- 엑셀 업로드 ----
@@ -557,16 +568,15 @@ async function submitRequest(kind, days) {
   const btns = $('planArea').querySelectorAll('button');
   btns.forEach((b) => { b.disabled = true; });
   try {
-    await addDoc(requestsCol, {
-      kind, days, note: state.draft.note.trim().slice(0, 500), status: 'pending', createdAt: serverTimestamp(),
-    });
+    await api('requests', { kind, days, note: state.draft.note.trim().slice(0, 500) });
     state.draft = { upload: null, edits: {}, editor: null, note: '', info: '' };
     toast('부모님께 승인 요청을 보냈어요. 카톡으로도 알려 드리세요.', 3500);
   } catch (e) {
     console.error(e);
-    toast('요청을 보내지 못했어요. 인터넷 연결을 확인해 주세요.');
+    toast(e.message || '요청을 보내지 못했어요. 인터넷 연결을 확인해 주세요.');
   }
   renderPlan();
+  await refresh();
 }
 
 // ---- 학생: 첫 진도표 ----
@@ -742,29 +752,18 @@ function renderPlan() {
     area.append(h('div', { class: 'section-title' }, '부모님 계정'),
       h('div', { class: 'card' },
         h('p', { class: 'muted', style: 'margin-top:0' }, '이 폰에서는 로그인이 유지돼요. 학생이 이 폰을 쓰면 로그아웃해 주세요.'),
-        h('button', { class: 'btn block', type: 'button', onclick: () => signOut(auth).then(() => toast('로그아웃했어요.')) }, '로그아웃')));
+        h('button', { class: 'btn block', type: 'button', onclick: logout }, '로그아웃')));
   }
 }
 
 // ---------------- 부모님 로그인 ----------------
 
-const AUTH_ERRORS = {
-  'auth/wrong-password': '비밀번호가 틀렸어요.',
-  'auth/invalid-credential': '비밀번호가 틀렸어요.',
-  'auth/invalid-login-credentials': '비밀번호가 틀렸어요.',
-  'auth/user-not-found': '아직 부모님 비밀번호가 정해지지 않았어요.',
-  'auth/too-many-requests': '너무 많이 시도했어요. 잠시 후 다시 해 주세요.',
-  'auth/weak-password': '비밀번호는 6자 이상이어야 해요.',
-  'auth/network-request-failed': '인터넷 연결을 확인해 주세요.',
-  'auth/email-already-in-use': '이미 부모님 비밀번호가 정해져 있어요. 로그인해 주세요.',
-};
-
 function openLogin() {
-  const setup = !state.parentMeta;
+  const setup = !state.parentSetAt;
   $('loginTitle').textContent = setup ? '부모님 비밀번호 정하기' : '부모님 로그인';
   $('loginDesc').textContent = setup
     ? '처음 한 번만 정하면 돼요. 학생이 모르는 비밀번호로 6자 이상 정해 주세요. 이 비밀번호로만 체크와 승인을 할 수 있어요.'
-    : `비밀번호를 정한 때: ${fmtTime(state.parentMeta.createdAt)} (부모님이 정한 게 아니라면 학생에게 확인해 주세요)`;
+    : `비밀번호를 정한 때: ${fmtTime(state.parentSetAt)} (부모님이 정한 게 아니라면 학생에게 확인해 주세요)`;
   $('pw2Wrap').hidden = !setup;
   $('pw2').required = setup;
   $('pw1').autocomplete = setup ? 'new-password' : 'current-password';
@@ -777,7 +776,7 @@ function openLogin() {
 
 async function submitLogin(e) {
   e.preventDefault();
-  const setup = !state.parentMeta;
+  const setup = !state.parentSetAt;
   const pw = $('pw1').value;
   const err = $('loginError');
   err.textContent = '';
@@ -785,32 +784,36 @@ async function submitLogin(e) {
   if (setup && pw !== $('pw2').value) { err.textContent = '두 비밀번호가 달라요.'; return; }
   $('loginSubmit').disabled = true;
   try {
-    let cred;
-    if (setup) cred = await createUserWithEmailAndPassword(auth, PARENT_EMAIL, pw);
-    else cred = await signInWithEmailAndPassword(auth, PARENT_EMAIL, pw);
-    if (!state.parentMeta) {
-      // 처음 설정: 이 계정을 부모님 계정으로 등록 (한 번만 가능)
-      await setDoc(parentRef, { uid: cred.user.uid, createdAt: serverTimestamp() });
-    }
+    const { token } = await api(setup ? 'parent/setup' : 'parent/login', { password: pw });
+    setToken(token);
     $('loginDialog').close();
     toast(setup ? '비밀번호를 정했어요. 이제 체크할 수 있어요.' : '로그인했어요.');
+    await refresh();
   } catch (ex) {
     console.error(ex);
-    err.textContent = AUTH_ERRORS[ex.code] || `문제가 생겼어요 (${ex.code || ex.message})`;
-    if (ex.code === 'permission-denied') {
-      err.textContent = '부모님 계정으로 등록할 수 없어요. 이미 다른 계정이 등록돼 있어요.';
-      signOut(auth);
-    }
+    err.textContent = ex.message;
+    if (ex.code === 'already_set') refresh();
   } finally {
     $('loginSubmit').disabled = false;
   }
 }
 
+async function logout() {
+  try { await api('parent/logout', {}); } catch { /* 연결이 안 돼도 이 폰에서는 로그아웃 */ }
+  setToken('');
+  state.isParent = false;
+  render();
+  toast('로그아웃했어요.');
+  refresh();
+}
+
 // ---------------- 이벤트 ----------------
 
-$('roleBtn').addEventListener('click', () => {
-  if (isParent()) setView('plan');
-  else openLogin();
+$('roleBtn').addEventListener('click', async () => {
+  if (isParent()) { setView('plan'); return; }
+  await refresh(); // 비밀번호가 이미 정해졌는지 최신 상태로 확인
+  if (isParent()) return;
+  openLogin();
 });
 $('loginForm').addEventListener('submit', submitLogin);
 $('loginCancel').addEventListener('click', () => $('loginDialog').close());

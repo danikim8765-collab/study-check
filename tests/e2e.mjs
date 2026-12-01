@@ -1,8 +1,10 @@
 // 학생 폰 + 부모님 폰 두 개를 띄워서 실제 흐름을 확인 (npm run test:e2e)
-// 에뮬레이터 위에서 돌고, 시계는 2027-01-06 20:00 (KST)로 고정.
+// 로컬 Cloudflare(wrangler pages dev + D1)에서 돌고, 시계는 2027-01-06 20:00 (KST)로 고정.
+// BASE_URL을 주면 그 주소(실제 배포)에 대고 돌린다. 이때는 시계를 고정하지 않는다.
 import { createRequire } from 'node:module';
-import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -12,26 +14,32 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const SHOTS = process.env.SHOTS || '';
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.xlsx': 'application/octet-stream' };
-const server = http.createServer(async (req, res) => {
-  const p = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
-  try {
-    const file = p.endsWith('/') ? path.join(p, 'index.html') : p;
-    const body = await readFile(file);
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
-    res.end(body);
-  } catch { res.writeHead(404); res.end(); }
-}).listen(5173);
+const NOW = '2027-01-06T20:00:00+09:00';
+const PORT = 8788;
 
-const URL_ = 'http://127.0.0.1:5173/?emu=1';
-const FAKE_CONFIG = `export const firebaseConfig = { apiKey: 'demo-key', authDomain: 'demo-study-check.firebaseapp.com', projectId: 'demo-study-check', appId: '1:1:web:1' };`;
+// 깨끗한 로컬 DB로 서버 띄우기
+const persist = mkdtempSync(path.join(os.tmpdir(), 'studycheck-'));
+const wrangler = path.join(ROOT, 'node_modules/.bin/wrangler');
+const wenv = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
+execFileSync(wrangler, ['d1', 'execute', 'study-check', '--local', '--persist-to', persist, '--file', 'schema.sql'], { cwd: ROOT, env: wenv, stdio: 'ignore' });
+const server = spawn(wrangler, ['pages', 'dev', '--port', String(PORT), '--persist-to', persist, '--binding', `TEST_NOW=${NOW}`],
+  { cwd: ROOT, env: wenv, stdio: ['ignore', 'pipe', 'pipe'] });
+let serverLog = '';
+server.stdout.on('data', (d) => { serverLog += d; });
+server.stderr.on('data', (d) => { serverLog += d; });
+const BASE = `http://127.0.0.1:${PORT}/`;
+for (let i = 0; ; i++) {
+  try { const r = await fetch(`${BASE}api/state`); if (r.ok) break; } catch { /* 아직 */ }
+  if (i > 120) { console.log(serverLog); throw new Error('wrangler 서버가 안 떠요'); }
+  await new Promise((r) => setTimeout(r, 500));
+}
+const URL_ = `${BASE}?poll=1000`;
 
 const browser = await chromium.launch();
 async function phone() {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
   const page = await ctx.newPage();
-  await page.clock.setFixedTime(new Date('2027-01-06T20:00:00+09:00'));
-  await page.route('**/firebase-config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: FAKE_CONFIG }));
+  await page.clock.setFixedTime(new Date(NOW));
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   await page.goto(URL_);
   await page.waitForSelector('#loading', { state: 'hidden' });
@@ -52,7 +60,7 @@ try {
 
   // 2. 학생이 엑셀 업로드 → 확정 요청
   await kid.click('.tab[data-view=plan]');
-  await kid.setInputFiles('#planArea input[type=file]', path.join(ROOT, 'template.xlsx'));
+  await kid.setInputFiles('#planArea input[type=file]', path.join(ROOT, 'public', 'template.xlsx'));
   await kid.waitForSelector('text=올린 진도표 확인');
   assert.match(await kid.textContent('#planArea'), /3일 · 7개 항목/);
   await kid.fill('#planArea textarea', '첫 진도표예요');
@@ -67,6 +75,7 @@ try {
 
   // 4. 부모님 비밀번호 설정
   await mom.click('#roleBtn');
+  await mom.waitForSelector('#loginDialog[open]');
   assert.match(await mom.textContent('#loginTitle'), /비밀번호 정하기/);
   await mom.fill('#pw1', 'secret123');
   await mom.fill('#pw2', 'secret999');
@@ -78,12 +87,8 @@ try {
   step('부모님: 비밀번호 설정 → 부모님 모드');
 
   // 5. 학생 폰에서 부모님 로그인 시도 → 틀린 비밀번호 / 다시 설정 불가
-  for (let i = 0; i < 20; i++) {
-    await kid.click('#roleBtn');
-    if (/부모님 로그인/.test(await kid.textContent('#loginTitle'))) break;
-    await kid.click('#loginCancel');
-    await kid.waitForTimeout(250);
-  }
+  await kid.click('#roleBtn');
+  await kid.waitForSelector('#loginDialog[open]');
   assert.match(await kid.textContent('#loginTitle'), /부모님 로그인/);
   assert.equal(await kid.isVisible('#pw2'), false);
   await kid.fill('#pw1', 'guess1234');
@@ -153,16 +158,32 @@ try {
   await shot(kid, '06-kid-history');
   step('학생: 누적 금액·날짜별 기록 실시간 반영');
 
-  // 11. 학생이 직접 Firestore에 체크를 써 보려 해도 거부됨 (규칙)
+  // 11. 학생이 서버에 직접 체크/승인을 보내도 거부됨
   const denied = await kid.evaluate(async () => {
-    const m = await import('./vendor/firebase.js');
-    const app = m.initializeApp({ apiKey: 'demo-key', projectId: 'demo-study-check', appId: '1:1:web:1' }, 'hack');
-    const db = m.getFirestore(app);
-    m.connectFirestoreEmulator(db, '127.0.0.1', 8080);
-    try { await m.setDoc(m.doc(db, 'state/checks'), { c: { '2027-01-05': { x: 1 } } }, { merge: true }); return 'written'; } catch (e) { return e.code; }
+    const post = (p, body, token) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.status);
+    const reqs = await fetch('api/state').then((r) => r.json());
+    return [
+      await post('api/check', { date: '2027-01-05', taskId: 'x', on: true }),
+      await post('api/check', { date: '2027-01-05', taskId: 'x', on: true }, 'fake-token'),
+      await post(`api/requests/${reqs.requests[0].id}/decide`, { status: 'approved' }),
+      await post('api/parent/setup', { password: 'kidpassword' }),
+    ];
   });
-  assert.equal(denied, 'permission-denied');
-  step('학생: 직접 DB 쓰기 시도 → permission-denied');
+  assert.deepEqual(denied, [403, 403, 403, 409]);
+  step('학생: 서버에 직접 체크·승인·비밀번호 재설정 시도 → 거부');
+
+  // 11-2. 부모님도 미래 날짜는 체크 불가 (서버에서 막음)
+  const future = await mom.evaluate(async () => {
+    const token = localStorage.getItem('studycheck.parentToken');
+    const st = await fetch('api/state').then((r) => r.json());
+    const id = st.plan['2027-01-06'][0].id;
+    return [
+      await fetch('api/check', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ date: '2027-01-07', taskId: id, on: true }) }).then((r) => r.status),
+      st.isParent,
+    ];
+  });
+  assert.deepEqual(future, [400, false]); // state는 토큰 없이 불렀으니 isParent=false
+  step('서버: 미래 날짜 체크 거부');
 
   // 12. 학생 계획 수정 요청 (1/5 항목 하나 삭제 + 1/7 추가) → 부모님 확인
   await kid.click('.tab[data-view=plan]');
@@ -235,8 +256,21 @@ try {
   assert.ok(await mom.locator('#taskList button').count() > 0);
   step('부모님: 다시 로그인');
 
+  // 17. 비밀번호 계속 틀리면 막힘 (한 시간에 IP당 10번)
+  const codes = await kid.evaluate(async () => {
+    const out = [];
+    for (let i = 0; i < 11; i++) {
+      out.push(await fetch('api/parent/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: `guess${i}xx` }) }).then((r) => r.status));
+    }
+    return out;
+  });
+  assert.equal(codes.filter((c) => c === 401).length, 9); // 앞에서 1번 틀렸으니 9번 더
+  assert.equal(codes.at(-1), 429);
+  step('학생: 비밀번호 계속 틀리면 1시간 잠김');
+
   console.log('\nE2E 모두 통과');
 } finally {
   await browser.close();
-  server.close();
+  server.kill();
+  rmSync(persist, { recursive: true, force: true });
 }

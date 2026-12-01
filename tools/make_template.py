@@ -56,5 +56,5 @@ for l in lines:
     info.append([l])
 info["A1"].font = Font(bold=True, size=14)
 info.column_dimensions["A"].width = 100
-wb.save("template.xlsx")
+wb.save("public/template.xlsx")
 print("saved template.xlsx")

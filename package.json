@@ -3,16 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/logic.test.mjs && npm run test:rules && npm run test:e2e",
-    "build:vendor": "node tools/build-vendor.mjs",
-    "test:rules": "firebase emulators:exec --only firestore,auth --project demo-study-check \"node --test tests/rules.test.mjs\"",
-    "test:e2e": "firebase emulators:exec --only firestore,auth --project demo-study-check \"node tests/e2e.mjs\""
+    "test": "node --test tests/logic.test.mjs && npm run test:e2e",
+    "test:e2e": "node tests/e2e.mjs",
+    "dev": "wrangler d1 execute study-check --local --file schema.sql && wrangler pages dev",
+    "deploy": "wrangler pages deploy"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^5.0.2",
-    "esbuild": "^0.28.2",
-    "firebase": "^12.19.0",
-    "firebase-tools": "^15.37.0",
+    "wrangler": "^4.169.1",
     "xlsx": "^0.18.5"
   }
 }

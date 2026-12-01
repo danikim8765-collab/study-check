@@ -1,4 +1,4 @@
-// 공부 체크 앱의 순수 로직 (브라우저/노드 공용, Firebase와 무관)
+// 공부 체크 앱의 순수 로직 (브라우저·서버 공용)
 
 export const REWARD_FULL = 10000;   // 전부 체크
 export const REWARD_PARTIAL = 5000; // 80% 이상

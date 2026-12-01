@@ -7,39 +7,21 @@
 - 진도표 수정은 학생이 **요청**하고 부모님이 **승인**해야 반영돼요. 처음 올리는 진도표도 마찬가지예요.
 - 보상: 그날 할 일을 전부 체크받으면 1만 원, 80% 이상이면 5천 원, 그 아래는 0원.
   지난 날짜도 기한 없이 나중에 체크할 수 있고, 그러면 금액이 바로 다시 계산돼요.
-- 앱 설치 없이 링크로 열려요. 두 폰에 같은 데이터가 실시간으로 보여요. 비용은 들지 않아요(GitHub Pages + Firebase 무료 요금제).
+- 앱 설치 없이 링크로 열려요. 두 폰에서 같은 데이터를 봐요(다른 폰의 변경은 10초 안에 반영돼요). 비용은 들지 않아요(Cloudflare 무료 요금제).
+
+**링크: https://study-check.pages.dev**
 
 ---
 
-## 1. 처음 한 번만: Firebase 만들기 (학생, 약 10분)
+## 1. 구조
 
-1. <https://console.firebase.google.com> 에 구글 계정으로 들어가서 **프로젝트 추가**를 눌러요.
-   이름은 아무거나(예: `study-check`) 정하고, Google 애널리틱스는 꺼도 돼요.
-2. 왼쪽 메뉴 **빌드 → Authentication → 시작하기**를 누르고, **이메일/비밀번호**를 골라 **사용 설정**한 뒤 저장해요.
-3. 왼쪽 메뉴 **빌드 → Firestore Database → 데이터베이스 만들기**를 눌러요.
-   - 위치: `asia-northeast3 (서울)`
-   - **프로덕션 모드**로 시작
-4. Firestore 화면의 **규칙** 탭에서 기존 내용을 지우고, 이 저장소의 [`firestore.rules`](firestore.rules) 내용을 전부 붙여넣은 뒤 **게시**해요.
-5. 왼쪽 위 톱니바퀴 → **프로젝트 설정 → 내 앱 → 웹(`</>`)**을 눌러 앱을 등록해요(호스팅 체크는 안 해도 돼요).
-   그러면 나오는 `firebaseConfig = { ... }` 값을 [`firebase-config.js`](firebase-config.js)에 넣어요.
-   이 값들은 공개돼도 괜찮은 값이에요. 실제 보호는 4번의 보안 규칙이 해요.
-
-```js
-export const firebaseConfig = {
-  apiKey: "...",
-  authDomain: "....firebaseapp.com",
-  projectId: "...",
-  storageBucket: "...",
-  messagingSenderId: "...",
-  appId: "...",
-};
-```
-
-무료(Spark) 요금제로 충분하고, 카드 등록도 필요 없어요.
+- **Cloudflare Pages**가 `public/` 폴더(화면)와 `functions/`(서버 API)를 올려요. GitHub `main` 브랜치에 올리면 자동으로 다시 배포돼요.
+- **Cloudflare D1** 데이터베이스(`study-check`)에 진도표, 체크, 요청, 부모님 비밀번호(해시)를 저장해요. 표 구조는 [`schema.sql`](schema.sql)에 있어요.
+- 체크·승인·진도표 반영은 서버(`functions/api/[[route]].js`)가 부모님 로그인 토큰을 확인한 뒤에만 처리해요.
 
 ## 2. 부모님 비밀번호 정하기 (부모님, 가장 먼저)
 
-1. 부모님 폰에서 앱 링크를 열고 오른쪽 위 **부모님 로그인**을 눌러요.
+1. 부모님 폰에서 https://study-check.pages.dev 를 열고 오른쪽 위 **부모님 로그인**을 눌러요.
 2. 처음에는 **부모님 비밀번호 정하기** 화면이 떠요. 학생이 모르는 비밀번호를 6자 이상으로 정해요.
 3. 두 분이 각자 폰을 쓰신다면 같은 비밀번호로 각자 로그인하시면 돼요. 한 번 로그인하면 그 폰에서는 계속 유지돼요.
 
@@ -83,20 +65,21 @@ export const firebaseConfig = {
 
 ## 5. 알아둘 점
 
-- **링크만으로는 학생과 부모님을 구분할 수 없어요**(카톡 공지는 학생도 보니까요). 체크와 승인은 부모님 비밀번호로 로그인한 폰에서만 할 수 있고, 이건 서버의 보안 규칙이 막아요. 화면을 조작하거나 직접 데이터베이스에 쓰려고 해도 거부돼요.
-- 다만 Firebase 프로젝트를 만든 사람(관리자)은 Firebase 콘솔에서 데이터를 직접 고칠 수 있어요. 이 앱이 막는 건 앱을 통한 조작이에요.
+- **링크만으로는 학생과 부모님을 구분할 수 없어요**(카톡 공지는 학생도 보니까요). 체크와 승인은 부모님 비밀번호로 로그인한 폰에서만 할 수 있고, 이건 서버가 막아요. 화면을 조작하거나 직접 데이터베이스에 쓰려고 해도 거부돼요.
+- 다만 Cloudflare 계정 주인(관리자)은 대시보드에서 데이터베이스를 직접 고칠 수 있어요. 이 앱이 막는 건 앱을 통한 조작이에요.
 - 진도표와 체크 기록은 링크를 아는 사람이면 볼 수 있어요(쓰기는 막혀 있어요). 개인정보는 적지 마세요.
-- 부모님이 비밀번호를 잊으셨다면: Firebase 콘솔의 **Authentication → 사용자**에서 `parent@example.com`을 삭제하고, **Firestore → `meta` 컬렉션 → `parent` 문서**를 삭제해요. 그러면 다시 "비밀번호 정하기" 화면이 떠요. 체크 기록은 그대로 남아요.
+- 비밀번호를 한 시간에 10번 넘게 틀리면 1시간 동안 로그인이 막혀요(이미 로그인된 폰은 그대로 써요).
+- 부모님이 비밀번호를 잊으셨다면: Cloudflare 대시보드 → **Storage & databases → D1 → study-check → Console**에서
+  `DELETE FROM parent; DELETE FROM sessions;` 를 실행해요. 그러면 다시 "비밀번호 정하기" 화면이 떠요. 체크 기록은 그대로 남아요.
 
 ## 개발자용
 
 ```
 npm install
-npm run build:vendor      # vendor/ 다시 만들기 (Firebase, SheetJS)
-node --test tests/logic.test.mjs
-npm run test:rules        # Firestore 에뮬레이터로 보안 규칙 테스트
-npm run test:e2e          # 학생 폰 + 부모님 폰 브라우저 흐름 테스트
-python3 tools/make_template.py   # template.xlsx 다시 만들기
+npm run dev                          # 로컬 서버 (http://127.0.0.1:8788, 로컬 D1)
+node --test tests/logic.test.mjs     # 계산·엑셀 해석 테스트
+npm run test:e2e                     # 로컬 Cloudflare에서 학생 폰 + 부모님 폰 흐름 테스트
+python3 tools/make_template.py       # public/template.xlsx 다시 만들기
 ```
 
-파일 구성: `index.html`, `style.css`, `app.js`(화면), `logic.js`(계산·엑셀 해석), `firestore.rules`(보안 규칙), `vendor/`(라이브러리).
+파일 구성: `public/`(화면: `index.html`, `style.css`, `app.js`, `logic.js`, `vendor/`), `functions/api/`(서버 API), `schema.sql`(DB 구조), `wrangler.toml`(Cloudflare 설정).

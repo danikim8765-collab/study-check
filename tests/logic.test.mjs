@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import XLSX from 'xlsx';
-import * as L from '../logic.js';
+import * as L from '../public/logic.js';
 
 const T = (n) => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, s: '', t: `task${i}` }));
 const C = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, 1]));
@@ -79,7 +79,7 @@ test('제목 줄이 없으면 오류', () => {
 });
 
 test('양식 파일(template.xlsx)을 그대로 읽을 수 있음', () => {
-  const wb = XLSX.read(readFileSync(new URL('../template.xlsx', import.meta.url)), { type: 'buffer' });
+  const wb = XLSX.read(readFileSync(new URL('../public/template.xlsx', import.meta.url)), { type: 'buffer' });
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
   const r = L.parsePlanRows(rows, { today: '2026-12-01' });
   assert.deepEqual(r.errors, []);
