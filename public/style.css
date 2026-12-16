@@ -375,13 +375,16 @@ button.ox-cell:active { transform: scale(.93); }
 .ox-btn.soft { background: var(--t-blue-soft); color: var(--t-blue); }
 
 /* 화면 아래 표시 고르기 (탭 바로 위에 고정) */
-.ox-unit { padding-bottom: 92px; }
-.ox-brushbar {
+.ox-unit { padding-bottom: 260px; }
+.ox-dock {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 6;
   bottom: calc(62px + env(safe-area-inset-bottom)); width: min(calc(100% - 24px), 528px);
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 6px;
+  display: grid; gap: 6px; padding: 6px;
   background: var(--t-card); border-radius: 20px; box-shadow: 0 6px 24px rgba(0, 23, 51, .14);
 }
+.ox-seg.dock { margin: 0; padding: 3px; border-radius: 12px; }
+.ox-seg.dock button { min-height: 32px; padding: 5px 4px; font-size: 14px; border-radius: 9px; }
+.ox-brushbar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .ox-brush {
   display: grid; justify-items: center; gap: 0; border: 0; background: transparent; border-radius: 14px;
   padding: 7px 2px 6px; font-size: 12px; font-weight: 700; color: var(--t-muted);
@@ -433,7 +436,7 @@ button.ox-cell:active { transform: scale(.93); }
 .toast[hidden] { display: none; }
 .toast-act { border: 0; background: none; color: #6fb1ff; font-weight: 800; font-size: 15px; padding: 4px 2px; flex: none; }
 /* 표시 고르기 막대가 떠 있을 때는 알림을 그 위로 */
-body:has(#view-ox:not([hidden]) .ox-brushbar) .toast { bottom: calc(146px + env(safe-area-inset-bottom)); }
+body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
 
 /* 책 고르기 (가로로 밀림) */
 .ox-chips {
@@ -475,3 +478,41 @@ body:has(#view-ox:not([hidden]) .ox-brushbar) .toast { bottom: calc(146px + env(
 .ox-btn:disabled { opacity: .5; }
 .ox-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 16px; }
 .ox-actions .ox-btn { min-height: 54px; font-size: 17px; border-radius: 16px; }
+
+/* 정답 자동 채점 */
+.ox-cell.sel { box-shadow: inset 0 0 0 2.5px var(--primary); }
+.ox-mine { position: absolute; bottom: 2px; right: 5px; font-size: 10px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ox-pad { display: grid; gap: 6px; }
+.ox-pad-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 6px 0; font-size: 14px; min-height: 28px; color: var(--sub); }
+.ox-pad-head b { color: var(--text); font-size: 15px; }
+.ox-pad-kind { font-size: 12px; font-weight: 700; color: var(--muted); background: var(--fill); border-radius: 6px; padding: 1px 6px; }
+.ox-pad-last { font-size: 12px; color: var(--muted); }
+.ox-pad-last.r-X { color: var(--bad); font-weight: 600; }
+.ox-pad-skip { margin-left: auto; border: 0; background: none; color: var(--primary); font-size: 13px; font-weight: 700; padding: 4px 2px; }
+.ox-pad-none { margin: 4px 6px 8px; font-size: 13px; color: var(--muted); }
+.ox-pad-buf {
+  text-align: center; font-size: 24px; font-weight: 800; letter-spacing: .04em; min-height: 40px; line-height: 40px;
+  background: var(--fill); border-radius: 12px; font-variant-numeric: tabular-nums;
+}
+.ox-pad-buf .ph { font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.ox-keys { display: grid; gap: 6px; }
+.ox-keys.c { grid-template-columns: repeat(5, 1fr); }
+.ox-keys.n { grid-template-columns: repeat(6, 1fr); }
+.ox-key {
+  border: 0; border-radius: 12px; background: var(--fill); color: var(--text);
+  font-size: 22px; font-weight: 700; min-height: 50px; font-variant-numeric: tabular-nums;
+}
+.ox-keys.n .ox-key { font-size: 19px; min-height: 44px; }
+.ox-key:active { background: var(--line); transform: scale(.96); }
+.ox-key.del { color: var(--sub); }
+.ox-key.ok { background: var(--primary); color: #fff; font-size: 15px; }
+.ox-key.ok:disabled { opacity: .4; }
+.ox-keyhint b { font-size: 16px; }
+.ox-keyhint p { margin: 6px 0 12px; color: var(--muted); font-size: 14px; }
+.ox-student { display: flex; align-items: center; gap: 12px; }
+.ox-student > div { flex: 1; }
+.ox-student b { font-size: 16px; }
+.ox-student p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.ox-student .ox-btn { margin-top: 0; flex: none; }
+.ox-reveal { justify-self: start; border: 0; background: var(--fill); color: var(--sub); border-radius: 8px; padding: 3px 9px; font-size: 12px; font-weight: 700; }
+.ox-reveal.on { background: var(--primary-soft); color: var(--primary); }

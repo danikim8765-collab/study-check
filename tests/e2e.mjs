@@ -3,7 +3,7 @@
 // BASE_URL을 주면 그 주소(실제 배포)에 대고 돌린다. 이때는 시계를 고정하지 않는다.
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -22,6 +22,14 @@ const persist = mkdtempSync(path.join(os.tmpdir(), 'studycheck-'));
 const wrangler = path.join(ROOT, 'node_modules/.bin/wrangler');
 const wenv = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
 execFileSync(wrangler, ['d1', 'execute', 'study-check', '--local', '--persist-to', persist, '--file', 'schema.sql'], { cwd: ROOT, env: wenv, stdio: 'ignore' });
+// 테스트용 정답: 수분감 대수 '삼각함수'(a2) STEP 1·2
+const ansDir = mkdtempSync(path.join(os.tmpdir(), 'studycheck-ans-'));
+const ansFile = path.join(ansDir, 'sbg-algebra.json');
+const importAnswers = (step1) => {
+  writeFileSync(ansFile, JSON.stringify({ book: 'sbg-algebra', units: { a2: { 1: { start: 1, answers: step1 }, 2: { start: 1, answers: '② 100 ④' } } } }));
+  execFileSync(process.execPath, [path.join(ROOT, 'tools/answers.mjs'), '--apply', 'local', '--persist-to', persist, ansFile], { cwd: ROOT, env: wenv, stdio: 'ignore' });
+};
+importAnswers('③ 12 ① 7 ⑤');
 const server = spawn(wrangler, ['pages', 'dev', '--port', String(PORT), '--persist-to', persist, '--binding', `TEST_NOW=${NOW}`],
   { cwd: ROOT, env: wenv, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = '';
@@ -483,9 +491,121 @@ try {
   assert.equal(builtinDel, 404);
   step('학생: 추가한 책 지우기 (기록도 같이), 기본 책은 못 지움');
 
+  // ---------------- 정답 자동 채점 ----------------
+
+  // 31. 정답은 학생 로그인 없이는 못 받음
+  await kid.click('.ox-chip:has-text("수분감")');
+  await kid.click('.ox-seg button:has-text("대수")');
+  await kid.click('.ox-row:has-text("삼각함수")');
+  await kid.waitForSelector('.ox-keyhint');
+  assert.match(await kid.textContent('.ox-step[data-step="1"] .ox-mini'), /0\/5/); // 정답 수만큼 문제 수가 깔림
+  const locked = await kid.evaluate(async () => {
+    const token = localStorage.getItem('studycheck.parentToken');
+    return [
+      await fetch('api/ox/answers').then((r) => r.status),
+      await fetch('api/ox/answers', { headers: { authorization: `Bearer ${token}` } }).then((r) => r.status),
+      await fetch('api/ox/answers', { headers: { 'x-student-token': 'fake' } }).then((r) => r.status),
+    ];
+  });
+  assert.deepEqual(locked, [403, 403, 403]);
+  step('정답: 학생 로그인 없이는 못 받음 (부모님 토큰·가짜 토큰도 거부)');
+
+  // 32. 학생 비밀번호 정하기
+  await kid.click('.ox-keyhint .ox-btn');
+  await kid.waitForSelector('#loginDialog[open]');
+  assert.match(await kid.textContent('#loginTitle'), /학생 비밀번호 정하기/);
+  await kid.fill('#pw1', 'study123');
+  await kid.fill('#pw2', 'study123');
+  await kid.click('#loginSubmit');
+  await kid.waitForSelector('.ox-pad');
+  assert.equal(await kid.locator('.ox-keyhint').count(), 0);
+  step('학생: 비밀번호 정하고 로그인 → 내 답 넣기 화면');
+
+  // 33. 내 답 넣기: 처음 칸이 골라져 있고, 누르면 채점하고 다음 칸으로
+  const cls1 = () => kid.$$eval('.ox-step[data-step="1"] .ox-cell', (els) => els.map((e) => (e.className.match(/r-(\w+)/)[1]) + (e.classList.contains('sel') ? '*' : '')).join(' '));
+  assert.equal(await cls1(), 'none* none none none none');
+  assert.equal(await kid.locator('.ox-keys.c .ox-key').count(), 5);
+  await kid.click('.ox-key[aria-label="3번"]');                 // 1번 ③ 맞음
+  await kid.waitForSelector('.ox-keys.n');                      // 2번은 단답형
+  await kid.click('.ox-keys.n .ox-key:text-is("1")');
+  await kid.click('.ox-keys.n .ox-key:text-is("2")');
+  await kid.click('.ox-key.ok');                                // 2번 12 맞음
+  await kid.click('.ox-key[aria-label="2번"]');                 // 3번 ② 틀림 (정답 ①)
+  assert.match(await kid.textContent('.ox-pad-last'), /3번.*내 답 ②.*정답 ①/);
+  await kid.keyboard.type('8');                                 // 4번 키보드로 8 틀림 (정답 7)
+  await kid.keyboard.press('Enter');
+  await kid.click('.ox-key[aria-label="5번"]');                 // 5번 ⑤ 맞음
+  assert.equal(await cls1(), 'O O X X O');
+  assert.match(await kid.textContent('.ox-pad-head b'), /STEP 2 · 1번/); // 다음 구분으로 넘어감
+  assert.equal(await kid.textContent('.ox-step[data-step="1"] .ox-cell[data-num="3"] .ox-mine'), '②');
+  await kid.waitForSelector('.ox-save.ok');
+  await shot(kid, '15-kid-answer-pad');
+  step('학생: 내 답 넣으면 자동 채점 (객관식·단답형·키보드), 다음 문제로');
+
+  // 34. 표시 찍기로 △ (맞았지만 헷갈림), 내 답은 남음
+  await kid.click('.ox-seg.dock button:has-text("표시 찍기")');
+  await kid.click('.ox-brush.b-T');
+  await kid.click('.ox-step[data-step="1"] .ox-cell[data-num="1"]');
+  assert.equal(await cls1(), 'T O X X O');
+  await kid.waitForSelector('.ox-save.ok');
+  step('학생: 표시 찍기로 △ 바꾸기');
+
+  // 35. 내 답은 학생 폰에만 (공개 state에는 없음)
+  const ansShape = await kid.evaluate(async () => {
+    const pub = await fetch('api/state').then((r) => r.json());
+    const mine = await fetch('api/state', { headers: { 'x-student-token': localStorage.getItem('studycheck.studentToken') } }).then((r) => r.json());
+    const pick = (st) => st.ox.marks.find((m) => m[1] === 'a2' && m[3] === 3);
+    return [pick(pub).length, pick(mine)[8], pub.isStudent, mine.isStudent, pub.ox.keyed.length];
+  });
+  assert.deepEqual(ansShape, [8, '2', false, true, 2]);
+  step('서버: 내 답·정답은 학생 로그인한 폰에만');
+
+  // 36. 다시 볼 문제: 내 답과 '정답 보기'
+  await kid.click('.ox-back');
+  await kid.click('.ox-row:has-text("다시 볼 문제")');
+  const rv3 = '.ox-rv:has-text("STEP 1 · 3번")';
+  await kid.waitForSelector(rv3);
+  assert.match(await kid.textContent(`${rv3} .ox-hist`), /내 답 ②/);
+  assert.doesNotMatch(await kid.textContent(rv3), /정답 ①/);
+  await kid.click(`${rv3} .ox-reveal`);
+  assert.match(await kid.textContent(rv3), /정답 ①/);
+  await shot(kid, '16-kid-review-answer');
+  step('학생: 다시 볼 문제에서 내 답 확인, 정답은 눌러야 보임');
+
+  // 37. 정답을 고치면 자동 채점한 기록만 다시 채점 (△는 그대로)
+  importAnswers('③ 12 ① 8 ⑤');
+  await kid.click('.ox-back');
+  await kid.click('.ox-row:has-text("삼각함수")');
+  await kid.waitForFunction(() => document.querySelector('.ox-step[data-step="1"] .ox-cell[data-num="4"]')?.className.includes('r-O'));
+  assert.equal(await cls1().then((c) => c.replace(/\*/g, '')), 'T O X O O');
+  step('정답 고치기: 자동 채점한 기록은 다시 채점, △는 그대로');
+
+  // 38. 부모님 폰: 입력판 없음, 내 답도 안 보임
+  await mom.click('.ox-chip:has-text("수분감")');
+  await mom.click('.ox-seg button:has-text("대수")');
+  await mom.click('.ox-row:has-text("삼각함수")');
+  await mom.waitForSelector('.ox-unit');
+  assert.equal(await mom.locator('.ox-dock, .ox-keyhint, .ox-mine').count(), 0);
+  step('부모님: 결과만 보이고 입력판·내 답은 안 보임');
+
+  // 39. 학생 로그아웃 → 정답 없음, 다시 로그인
+  await kid.click('.ox-back');
+  await kid.click('.ox-student .ox-btn');
+  await kid.waitForSelector('.ox-student:has-text("학생 로그인")');
+  await kid.click('.ox-row:has-text("삼각함수")');
+  await kid.waitForSelector('.ox-keyhint');
+  assert.equal(await kid.locator('.ox-pad, .ox-mine').count(), 0);
+  await kid.click('.ox-keyhint .ox-btn');
+  assert.match(await kid.textContent('#loginTitle'), /학생 로그인/);
+  await kid.fill('#pw1', 'study123');
+  await kid.click('#loginSubmit');
+  await kid.waitForSelector('.ox-pad');
+  step('학생: 로그아웃하면 정답이 사라지고, 다시 로그인 (부모님 쪽 잠김과 따로)');
+
   console.log('\nE2E 모두 통과');
 } finally {
   await browser.close();
   server.kill();
   rmSync(persist, { recursive: true, force: true });
+  rmSync(ansDir, { recursive: true, force: true });
 }

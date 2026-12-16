@@ -18,11 +18,14 @@ const SECTION_PRESETS = [
 ];
 
 /**
- * ctx: { h, api, toast, isParent(), today(), rerender(), refresh(), bump(), goDay(date), openTab() }
+ * ctx: { h, api, toast, isParent(), isStudent(), today(), rerender(), refresh(), bump(), goDay(date), openTab(),
+ *        openStudentLogin(), studentLogout() }
  */
 export function createOx(ctx) {
   const { h } = ctx;
-  let raw = { books: [], steps: [], marks: [] };
+  let raw = { books: [], steps: [], marks: [], keyed: [] };
+  let answers = null;          // 책 정답 (학생 로그인했을 때만) Map
+  let keyed = new Map();       // 정답이 들어 있는 구분 'book/unit/step' → 정답 수
   let queue = loadQueue();
   let idx = X.buildIndex(X.applyChanges(raw, queue));
   let saving = false;
@@ -41,6 +44,11 @@ export function createOx(ctx) {
     fillTo: {},
     draft: null,             // 책 추가·고치기 중인 내용
     confirmDelete: false,
+    mode: 'ans',             // 정답이 있는 단원: 'ans' 내 답 넣기 | 'mark' 표시 찍기
+    sel: null,               // 답을 넣을 문제 { step, num }
+    buf: '',                 // 단답형 입력 중인 숫자
+    last: null,              // 방금 채점한 문제
+    reveal: new Set(),       // 다시 볼 문제에서 정답을 펼친 문제
   };
 
   // ---------- 저장 ----------
@@ -54,7 +62,8 @@ export function createOx(ctx) {
   function rebuild() { idx = X.buildIndex(X.applyChanges(raw, queue)); }
 
   function setRaw(ox) {
-    raw = { books: [], steps: [], marks: [], ...(ox || {}) };
+    raw = { books: [], steps: [], marks: [], keyed: [], ...(ox || {}) };
+    keyed = X.keyedSet(raw.keyed);
     X.setCustomSeries(raw.books);
     if (!X.seriesById(ui.series)) ui.series = X.allSeries()[0].id; // 지워진 책
     if (ui.filter && !X.seriesById(ui.filter)) ui.filter = '';
@@ -106,6 +115,10 @@ export function createOx(ctx) {
 
   window.addEventListener('online', () => flush());
   if (queue.length) setTimeout(flush, 1000);
+
+  function setAnswers(rows) {
+    answers = rows ? X.buildAnswers(rows) : null;
+  }
 
   // ---------- 공통 조각 ----------
 
@@ -232,7 +245,7 @@ export function createOx(ctx) {
         return listRow({
           title: u.name, sub: parts.join(' · '),
           right: us.total && us.solved === us.total ? '완료' : null,
-          onclick: () => go('unit', { unit: u.id }),
+          onclick: () => go('unit', { unit: u.id, sel: null, last: null, buf: '', mode: 'ans' }), // 단원을 열면 늘 '내 답 넣기'부터
         });
       })));
     } else if (ser.custom) {
@@ -249,7 +262,16 @@ export function createOx(ctx) {
       out.push(h('section', { class: 'ox-card flush', style: 'margin-top:12px' },
         listRow({ title: '책 고치기', sub: '이름 · 과목 · 구분 · 단원', onclick: () => openEditor(ser.id, sub) })));
     }
-    if (ro) out.push(h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.'));
+    if (ro) {
+      out.push(h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.'));
+    } else {
+      out.push(h('div', { class: 'ox-section' }, '정답 자동 채점'));
+      out.push(h('section', { class: 'ox-card ox-student' }, ctx.isStudent()
+        ? [h('div', null, h('b', null, '학생 로그인됨'), h('p', null, '정답이 들어 있는 단원은 내 답을 넣으면 바로 채점돼요.')),
+          h('button', { class: 'ox-btn gray small', type: 'button', onclick: () => ctx.studentLogout() }, '로그아웃')]
+        : [h('div', null, h('b', null, '학생 로그인'), h('p', null, '책 정답은 학생 로그인한 폰에서만 보여요.')),
+          h('button', { class: 'ox-btn small', type: 'button', onclick: () => ctx.openStudentLogin() }, '로그인')]));
+    }
     return out;
   }
 
@@ -266,7 +288,115 @@ export function createOx(ctx) {
       change([{ t: 'mark', book: b, unit: u, step: s, num: n, round: 0, res: null }]);
       return;
     }
-    change([{ t: 'mark', book: b, unit: u, step: s, num: n, round: 0, res: ui.brush, date: p ? p.tries[0].date : recDate() }]);
+    change([{ t: 'mark', book: b, unit: u, step: s, num: n, round: 0, res: ui.brush, date: p ? p.tries[0].date : recDate(), ans: p ? p.tries[0].ans : null }]);
+  }
+
+  // ---------- 정답 자동 채점 ----------
+
+  const isKeyed = (b, u, s) => keyed.has(`${b}/${u}/${s}`);
+  const unitKeyed = (b, u) => X.stepNos(b).some((s) => isKeyed(b, u, s));
+  /** 이 단원에서 내 답 넣기를 쓸 수 있나 (학생 로그인 + 정답을 받아 둠) */
+  const canAnswer = (b, u) => !readOnly() && ctx.isStudent() && !!answers && unitKeyed(b, u);
+  const ansMode = (b, u) => canAnswer(b, u) && ui.mode === 'ans';
+
+  function selectCell(s, n) {
+    ui.sel = { step: s, num: n };
+    ui.buf = '';
+    ctx.rerender();
+  }
+
+  /** 다음 문제로: 같은 구분의 다음 번호, 없으면 다음 구분의 첫 번호 */
+  function nextCell(b, u, s, n) {
+    const steps = X.stepNos(b);
+    for (let i = steps.indexOf(s); i < steps.length; i++) {
+      const st = steps[i];
+      if (!isKeyed(b, u, st)) continue;
+      const nums = X.stepNums(X.stepInfo(idx, b, u, st));
+      const next = st === s ? nums.find((x) => x > n) : nums[0];
+      if (next != null) return { step: st, num: next };
+    }
+    return null;
+  }
+
+  function firstOpen(b, u) {
+    for (const s of X.stepNos(b)) {
+      if (!isKeyed(b, u, s)) continue;
+      const n = X.stepNums(X.stepInfo(idx, b, u, s)).find((x) => !X.problem(idx, b, u, s, x));
+      if (n != null) return { step: s, num: n };
+    }
+    return null;
+  }
+
+  function submitAnswer(b, u, given) {
+    const sel = ui.sel;
+    if (!sel) return;
+    const key = X.answerOf(answers, b, u, sel.step, sel.num);
+    if (!key) return;
+    const g = X.normAnswer(given);
+    if (!X.ANS_RE.test(g)) return;
+    const res = X.grade(key, g);
+    const p = X.problem(idx, b, u, sel.step, sel.num);
+    ui.last = { step: sel.step, num: sel.num, res, given: g, key };
+    ui.sel = nextCell(b, u, sel.step, sel.num);
+    ui.buf = '';
+    change([{ t: 'mark', book: b, unit: u, step: sel.step, num: sel.num, round: 0, res, date: p ? p.tries[0].date : recDate(), ans: g }]);
+  }
+
+  function keyPress(b, u, k) {
+    if (!ui.sel) return;
+    const key = X.answerOf(answers, b, u, ui.sel.step, ui.sel.num);
+    if (!key) return;
+    if (key.kind === 'c') { if (/^[1-5]$/.test(k)) submitAnswer(b, u, k); return; }
+    if (k === 'del') ui.buf = ui.buf.slice(0, -1);
+    else if (k === 'ok') { if (ui.buf) submitAnswer(b, u, ui.buf); return; }
+    else if (/^[0-9]$/.test(k) && ui.buf.length < 4) ui.buf += k;
+    ctx.rerender();
+  }
+
+  // 컴퓨터 키보드로도 넣을 수 있게
+  window.addEventListener('keydown', (e) => {
+    if (ui.screen !== 'unit' || !ui.sel || e.target.closest?.('input, textarea')) return;
+    const b = curBook();
+    if (!ansMode(b, ui.unit)) return;
+    const k = e.key === 'Enter' ? 'ok' : e.key === 'Backspace' ? 'del' : e.key;
+    if (/^([0-9]|ok|del)$/.test(k)) { e.preventDefault(); keyPress(b, ui.unit, k); }
+  });
+
+  function answerPad(b, u) {
+    const sel = ui.sel;
+    const key = sel ? X.answerOf(answers, b, u, sel.step, sel.num) : null;
+    const box = h('div', { class: 'ox-pad' });
+    const last = ui.last;
+    const lastEl = last ? h('span', { class: `ox-pad-last r-${last.res}` },
+      `${last.num}번 `, markEl(last.res, 'sm'),
+      last.res === 'X' ? ` 내 답 ${X.showAnswer(last.key.kind, last.given)} · 정답 ${X.showAnswer(last.key.kind, last.key.answer)}` : '') : null;
+    if (!sel) {
+      box.append(h('div', { class: 'ox-pad-head' }, h('span', null, '번호를 누르면 내 답을 넣을 수 있어요'), lastEl));
+      return box;
+    }
+    const head = h('div', { class: 'ox-pad-head' },
+      h('b', null, `${stepName(b, sel.step)} · ${sel.num}번`),
+      key ? h('span', { class: 'ox-pad-kind' }, key.kind === 'c' ? '객관식' : '단답형') : null,
+      lastEl,
+      h('button', { type: 'button', class: 'ox-pad-skip', onclick: () => { ui.sel = nextCell(b, u, sel.step, sel.num); ui.buf = ''; ctx.rerender(); } }, '건너뛰기 ›'));
+    box.append(head);
+    if (!key) {
+      box.append(h('p', { class: 'ox-pad-none' }, '이 문제는 정답이 없어요. 위에서 "표시 찍기"로 기록해요.'));
+      return box;
+    }
+    const press = (k) => keyPress(b, u, k);
+    if (key.kind === 'c') {
+      box.append(h('div', { class: 'ox-keys c' }, [1, 2, 3, 4, 5].map((i) => h('button', {
+        type: 'button', class: 'ox-key', 'aria-label': `${i}번`, onclick: () => press(String(i)),
+      }, X.CIRCLED[i]))));
+    } else {
+      box.append(h('div', { class: 'ox-pad-buf' }, ui.buf || h('span', { class: 'ph' }, '답을 눌러요')));
+      box.append(h('div', { class: 'ox-keys n' },
+        ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => h('button', { type: 'button', class: 'ox-key', onclick: () => press(d) }, d)),
+        h('button', { type: 'button', class: 'ox-key del', 'aria-label': '지우기', onclick: () => press('del') }, '⌫'),
+        h('button', { type: 'button', class: 'ox-key ok', disabled: !ui.buf, onclick: () => press('ok') }, '확인')));
+    }
+    return box;
   }
 
   function fillO(b, u, s, upTo) {
@@ -327,24 +457,32 @@ export function createOx(ctx) {
     card.append(h('div', { class: 'ox-mini' },
       `${st.solved}/${st.total}`, st.X ? ` · ✕ ${st.X}` : '', st.T ? ` · △ ${st.T}` : '', st.O ? ` · ○ ${st.O}` : ''));
 
+    const answering = ansMode(b, u) && isKeyed(b, u, s);
     const grid = h('div', { class: 'ox-grid' });
     for (const n of X.stepNums(info)) {
       const p = X.problem(idx, b, u, s, n);
       const res = p ? p.tries[0].res : '';
       const again = p && p.tries.length > 1;
+      const mine = p && p.tries[0].ans != null ? p.tries[0].ans : null;
+      const key = mine != null && answers ? X.answerOf(answers, b, u, s, n) : null;
       const inner = [
         h('span', { class: 'ox-n' }, n),
         res ? markEl(res) : h('span', { class: 'mk mk-none' }, ''),
         again ? h('span', { class: `ox-again mk-${p.tries[p.tries.length - 1].res}`, title: '다시 본 문제' }) : null,
+        mine != null && !ro ? h('span', { class: 'ox-mine' }, X.showAnswer(key?.kind || 'n', mine)) : null,
       ];
       const label = `${n}번 ${res ? X.MARK_NAME[res] : '기록 없음'}`;
+      const selCls = answering && ui.sel && ui.sel.step === s && ui.sel.num === n ? ' sel' : '';
       grid.append(ro
         ? h('div', { class: `ox-cell r-${res || 'none'}`, 'aria-label': label }, inner)
-        : h('button', { class: `ox-cell r-${res || 'none'}`, type: 'button', 'aria-label': label, 'data-num': n, onclick: () => tapCell(b, u, s, n) }, inner));
+        : h('button', {
+          class: `ox-cell r-${res || 'none'}${selCls}`, type: 'button', 'aria-label': label, 'data-num': n,
+          onclick: () => (answering ? selectCell(s, n) : tapCell(b, u, s, n)),
+        }, inner));
     }
     card.append(grid);
 
-    if (!ro) {
+    if (!ro && !answering) {
       card.append(h('div', { class: 'ox-fill' },
         numInput({ value: fillTo, min: info.start, max: last, label: '여기까지', onSet: (v) => { ui.fillTo[fkey] = v; ctx.rerender(); } }),
         h('span', null, '번까지'),
@@ -375,18 +513,39 @@ export function createOx(ctx) {
         }),
         h('b', null, L.formatDate(recDate()))));
     }
+    if (!ro && unitKeyed(b, u) && !ctx.isStudent()) {
+      out.push(h('section', { class: 'ox-card ox-keyhint' },
+        h('b', null, '이 단원은 정답이 들어 있어요'),
+        h('p', null, '학생 로그인하면 내 답을 넣어서 자동으로 채점할 수 있어요.'),
+        h('button', { class: 'ox-btn', type: 'button', onclick: () => ctx.openStudentLogin() }, '학생 로그인')));
+    }
+    const answering = ansMode(b, u);
+    if (answering && ui.sel && !isKeyed(b, u, ui.sel.step)) ui.sel = null;
+    if (answering && !ui.sel && !ui.last) ui.sel = firstOpen(b, u); // 처음 들어오면 아직 안 넣은 첫 문제부터
     for (const s of X.stepNos(b)) out.push(stepCard(b, u, s));
     if (ro) {
       out.push(h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.'));
+      return out;
+    }
+    out.push(h('p', { class: 'ox-note' }, answering
+      ? '번호를 누르고 아래에서 내 답을 누르면 바로 채점돼요. 맞았지만 헷갈렸던 문제는 "표시 찍기"에서 △로 바꿔요.'
+      : '아래에서 표시를 고르고 번호를 누르세요. 같은 표시를 한 번 더 누르면 지워져요. 누르는 대로 바로 저장돼요.'));
+    const dock = h('div', { class: 'ox-dock' });
+    if (canAnswer(b, u)) {
+      dock.append(seg([{ id: 'ans', label: '내 답 넣기' }, { id: 'mark', label: '표시 찍기' }], ui.mode,
+        (id) => { ui.mode = id; ctx.rerender(); }, 'dock'));
+    }
+    if (answering) {
+      dock.append(answerPad(b, u));
     } else {
-      out.push(h('p', { class: 'ox-note' }, '아래에서 표시를 고르고 번호를 누르세요. 같은 표시를 한 번 더 누르면 지워져요. 누르는 대로 바로 저장돼요.'));
-      out.push(h('div', { class: 'ox-brushbar', role: 'radiogroup', 'aria-label': '찍을 표시' },
+      dock.append(h('div', { class: 'ox-brushbar', role: 'radiogroup', 'aria-label': '찍을 표시' },
         BRUSHES.map((br) => h('button', {
           type: 'button', role: 'radio', class: `ox-brush${ui.brush === br.res ? ' on' : ''} b-${br.res || 'E'}`,
           'aria-checked': ui.brush === br.res ? 'true' : 'false',
           onclick: () => { ui.brush = br.res; ctx.rerender(); },
         }, h('span', { class: 'ox-brush-mk' }, br.res ? X.MARK[br.res] : '⌫'), h('span', null, br.label)))));
     }
+    out.push(dock);
     return out;
   }
 
@@ -402,10 +561,21 @@ export function createOx(ctx) {
   }
 
   function historyEl(p) {
+    const key = answers ? X.answerOf(answers, p.book, p.unit, p.step, p.num) : null;
     return h('span', { class: 'ox-hist' }, p.tries.map((t, i) => [
       i ? h('span', { class: 'ox-arrow' }, '→') : null,
-      h('span', { class: 'ox-try' }, markEl(t.res, 'sm'), ` ${L.formatShort(t.date).replace(/ \(.\)$/, '')}`),
+      h('span', { class: 'ox-try' }, markEl(t.res, 'sm'), ` ${L.formatShort(t.date).replace(/ \(.\)$/, '')}`,
+        t.ans != null ? ` (내 답 ${X.showAnswer(key?.kind || 'n', t.ans)})` : ''),
     ]));
+  }
+
+  /** 다시 볼 문제의 정답 (먼저 다시 풀어 보라고 눌러야 보인다) */
+  function revealEl(p) {
+    const key = answers ? X.answerOf(answers, p.book, p.unit, p.step, p.num) : null;
+    if (!key) return null;
+    const k = `${p.book}/${p.unit}/${p.step}/${p.num}`;
+    if (ui.reveal.has(k)) return h('span', { class: 'ox-reveal on' }, `정답 ${X.showAnswer(key.kind, key.answer)}`);
+    return h('button', { type: 'button', class: 'ox-reveal', onclick: () => { ui.reveal.add(k); ctx.rerender(); } }, '정답 보기');
   }
 
   const filterChips = () => chips([{ id: '', label: '전체' }, ...seriesItems()], ui.filter,
@@ -440,7 +610,8 @@ export function createOx(ctx) {
       card.append(h('div', { class: 'ox-rv' },
         h('div', { class: 'ox-rv-main' },
           h('span', { class: 'ox-rv-title' }, `${stepName(p.book, p.step)} · ${p.num}번`, h('span', { class: 'ox-rv-ago' }, days <= 0 ? '오늘' : `${days}일 전`)),
-          historyEl(p)),
+          historyEl(p),
+          ro ? null : revealEl(p)),
         ro ? null : h('div', { class: 'ox-rv-btns', role: 'group', 'aria-label': `${p.num}번 다시 본 결과` },
           ['O', 'T', 'X'].map((res) => h('button', {
             type: 'button', class: `ox-pick p-${res}`, 'aria-label': X.MARK_NAME[res], onclick: () => recordAgain(p, res),
@@ -705,6 +876,15 @@ export function createOx(ctx) {
     const screens = { home: homeScreen, unit: unitScreen, review: reviewScreen, days: daysScreen, edit: editScreen };
     const kids = (screens[ui.screen] || homeScreen)();
     area.append(h('div', { class: `ox ox-${ui.screen}` }, kids));
+    // 고른 칸이 아래 입력판에 가려지면 위로 올린다
+    const cell = ui.screen === 'unit' && ui.sel && area.querySelector(`.ox-step[data-step="${ui.sel.step}"] .ox-cell.sel`);
+    const dock = cell && area.querySelector('.ox-dock');
+    if (cell && dock) {
+      const r = cell.getBoundingClientRect();
+      const limit = dock.getBoundingClientRect().top - 12;
+      if (r.bottom > limit) window.scrollBy({ top: r.bottom - limit, behavior: 'smooth' });
+      else if (r.top < 8) window.scrollBy({ top: r.top - 60, behavior: 'smooth' });
+    }
   }
 
   /** 할 일 화면의 책 항목에 붙는 그날 기록 줄 */
@@ -730,5 +910,5 @@ export function createOx(ctx) {
 
   function leaveFrom() { ui.from = null; ui.date = null; }
 
-  return { setRaw, render, taskLine, leaveFrom, flush, pending: () => queue.length };
+  return { setRaw, setAnswers, render, taskLine, leaveFrom, flush, pending: () => queue.length };
 }

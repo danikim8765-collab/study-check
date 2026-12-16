@@ -5,7 +5,10 @@
 // 서버가 주는 원본:
 //   books: [{ id, name, subjects, sections, units, createdAt }]    학생이 추가한 책
 //   steps: [[book, unit, step, count, start], ...]                 구분(step)별 문제 수와 시작 번호
-//   marks: [[book, unit, step, num, round, res, date, at], ...]    round 0 = 처음 푼 결과, 1부터 = 다시 본 결과
+//   marks: [[book, unit, step, num, round, res, date, at, ans?], ...]  round 0 = 처음 푼 결과, 1부터 = 다시 본 결과
+//          ans = 내가 쓴 답 (정답 자동 채점으로 기록했을 때. 학생 로그인한 폰에만 온다)
+//   keyed: [[book, unit, step, n], ...]                            정답이 들어 있는 구분과 정답 수
+// 정답(학생 로그인한 폰에만): [[book, unit, step, num, kind, answer], ...]  kind 'c' 객관식(1~5) | 'n' 단답형
 // step: 구분 순서 (1부터. 수분감은 1 = STEP 1, 2 = STEP 2)
 // res: 'O' 맞음, 'T' 헷갈림(△), 'X' 틀림
 
@@ -17,6 +20,8 @@ export const MARK_NAME = { O: '맞음', T: '헷갈림', X: '틀림' };
 export const MAX_COUNT = 300;
 export const ID_RE = /^[a-z0-9-]{1,20}$/;
 export const SERIES_ID_RE = /^[a-z0-9]{1,12}$/;
+export const ANS_RE = /^[0-9]{1,4}$/;
+export const CIRCLED = ['', '①', '②', '③', '④', '⑤'];
 export const BOOK_ID_RE = new RegExp(`^[a-z0-9]{1,12}-(${SUBJECTS.map((s) => s.id).join('|')})$`);
 export { SUBJECTS, MAX_SECTIONS, DEFAULT_SECTIONS };
 
@@ -90,7 +95,7 @@ export function applyChanges(raw, changes = []) {
     } else if (c.t === 'mark') {
       const base = pkey(c.book, c.unit, c.step, c.num);
       if (c.res) {
-        marks.set(`${base}/${c.round}`, [c.book, c.unit, c.step, c.num, c.round, c.res, c.date, c.at || 0]);
+        marks.set(`${base}/${c.round}`, [c.book, c.unit, c.step, c.num, c.round, c.res, c.date, c.at || 0, c.ans ?? null]);
       } else if (c.round === 0) {
         // 처음 기록을 지우면 다시 본 기록도 같이 지운다
         for (const k of [...marks.keys()]) if (k.startsWith(`${base}/`)) marks.delete(k);
@@ -113,10 +118,10 @@ export function buildIndex(raw = {}) {
     steps.get(k)[s] = { count, start };
   }
   const probs = new Map();
-  for (const [b, u, s, n, round, res, date, at] of raw.marks || []) {
+  for (const [b, u, s, n, round, res, date, at, ans] of raw.marks || []) {
     const k = pkey(b, u, s, n);
     if (!probs.has(k)) probs.set(k, { book: b, unit: u, step: s, num: n, tries: [] });
-    probs.get(k).tries.push({ round, res, date, at });
+    probs.get(k).tries.push({ round, res, date, at, ans: ans ?? null });
   }
   for (const p of probs.values()) p.tries.sort((a, b) => a.round - b.round);
   return { steps, probs };
@@ -254,6 +259,39 @@ export function reviewedStats(idx, filter = null) {
     }
   }
   return { reviewed, fixed };
+}
+
+// ---------- 정답과 자동 채점 ----------
+
+/** 답을 비교하기 좋게: 앞의 0을 뗀다 ('007' → '7', '0' → '0') */
+export function normAnswer(a) {
+  const s = String(a ?? '').trim();
+  return ANS_RE.test(s) ? String(Number(s)) : s;
+}
+
+/** 정답 목록 → 찾기 쉬운 모양 */
+export function buildAnswers(rows = []) {
+  const m = new Map();
+  for (const [b, u, s, n, kind, answer] of rows) m.set(pkey(b, u, s, n), { kind, answer: normAnswer(answer) });
+  return m;
+}
+
+export const answerOf = (answers, b, u, s, n) => answers.get(pkey(b, u, s, n)) || null;
+
+/** 내 답 채점: 'O' 또는 'X' */
+export function grade(key, given) {
+  return key && normAnswer(given) === key.answer ? 'O' : 'X';
+}
+
+/** 정답 보여 주기: 객관식은 ③, 단답형은 숫자 그대로 */
+export function showAnswer(kind, a) {
+  if (a == null || a === '') return '';
+  return kind === 'c' && CIRCLED[Number(a)] ? CIRCLED[Number(a)] : String(a);
+}
+
+/** 정답이 들어 있는 구분 (서버 state의 keyed) → 'book/unit/step' 집합 */
+export function keyedSet(keyed = []) {
+  return new Map(keyed.map(([b, u, s, n]) => [`${b}/${u}/${s}`, n]));
 }
 
 // ---------- 추가한 책 검사 (서버·화면 공용) ----------

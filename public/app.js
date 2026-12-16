@@ -37,6 +37,7 @@ function toast(msg, ms = 2600, action = null) {
 // ---------------- 상태 ----------------
 
 const TOKEN_KEY = 'studycheck.parentToken';
+const STUDENT_KEY = 'studycheck.studentToken'; // 학생 로그인 (책 정답 보기·자동 채점용)
 const POLL_MS = Number(new URLSearchParams(location.search).get('poll')) || 10000;
 
 const state = {
@@ -46,6 +47,8 @@ const state = {
   parentSetAt: null,
   requests: [],
   isParent: false,
+  isStudent: false,
+  studentSetAt: null,
   view: 'day',
   date: null,
   today: L.todayKST(),
@@ -66,6 +69,12 @@ function getToken() {
 function setToken(t) {
   try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch { /* 저장 불가 */ }
 }
+function getStudentToken() {
+  try { return localStorage.getItem(STUDENT_KEY) || ''; } catch { return ''; }
+}
+function setStudentToken(t) {
+  try { if (t) localStorage.setItem(STUDENT_KEY, t); else localStorage.removeItem(STUDENT_KEY); } catch { /* 저장 불가 */ }
+}
 
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -75,6 +84,8 @@ async function api(path, body) {
   const headers = {};
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
+  const st = getStudentToken();
+  if (st) headers['x-student-token'] = st;
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res;
   try {
@@ -96,6 +107,27 @@ let lastStateJson = '';
 let refreshing = null;
 let mutationSeq = 0; // 저장 중에 받아온 옛날 상태로 화면이 되돌아가지 않게
 
+/** 책 정답: 학생 로그인했을 때만, 정답이 바뀌었을 때만 다시 받는다 */
+let answersVersion = null;
+let answersLoading = false;
+async function loadAnswers(data) {
+  if (!data.isStudent) { answersVersion = null; ox.setAnswers(null); return; }
+  const v = data.ox?.answersVersion ?? 0;
+  if (v === answersVersion || answersLoading) return;
+  answersLoading = true;
+  try {
+    const { answers } = await api('ox/answers');
+    if (!getStudentToken()) return; // 받는 사이에 로그아웃
+    ox.setAnswers(answers);
+    answersVersion = v;
+    render({ keepPlan: true });
+  } catch (e) {
+    console.error(e); // 다음 새로고침 때 다시
+  } finally {
+    answersLoading = false;
+  }
+}
+
 /** 서버에서 최신 상태를 받아와서, 바뀐 게 있을 때만 다시 그린다 */
 function refresh() {
   if (refreshing) return refreshing;
@@ -106,6 +138,7 @@ function refresh() {
       if (seq !== mutationSeq) { setTimeout(refresh, 300); return; }
       const { today, ...rest } = data;
       const j = JSON.stringify(rest);
+      if (state.loaded) loadAnswers(data); // 정답은 state가 그대로여도 (받다가 실패했으면) 다시 받는다
       if (j === lastStateJson && state.loaded) return;
       const planChanged = !state.loaded || JSON.stringify(state.planDays) !== JSON.stringify(data.plan);
       const onlyChecks = state.loaded && !planChanged
@@ -119,6 +152,10 @@ function refresh() {
       ox.setRaw(data.ox);
       if (state.isParent && !data.isParent && getToken()) setToken(''); // 세션이 끊김
       state.isParent = data.isParent;
+      if (state.isStudent && !data.isStudent && getStudentToken()) setStudentToken('');
+      state.isStudent = !!data.isStudent;
+      state.studentSetAt = data.studentSetAt ?? null;
+      if (!state.loaded) loadAnswers(data);
       state.loaded = true;
       render({ keepPlan: onlyChecks });
     } catch (e) {
@@ -177,6 +214,9 @@ function render({ keepPlan = false } = {}) {
 const ox = createOx({
   h, api, toast,
   isParent: () => state.isParent,
+  isStudent: () => state.isStudent,
+  openStudentLogin: () => openLogin('student'),
+  studentLogout,
   today: () => state.today,
   rerender: () => render({ keepPlan: true }),
   refresh: () => { lastStateJson = ''; return refresh(); },
@@ -790,14 +830,32 @@ function renderPlan() {
   }
 }
 
-// ---------------- 부모님 로그인 ----------------
+// ---------------- 로그인 (부모님 / 학생) ----------------
 
-function openLogin() {
-  const setup = !state.parentSetAt;
-  $('loginTitle').textContent = setup ? '부모님 비밀번호 정하기' : '부모님 로그인';
-  $('loginDesc').textContent = setup
-    ? '처음 한 번만 정하면 돼요. 학생이 모르는 비밀번호로 6자 이상 정해 주세요. 이 비밀번호로만 체크와 승인을 할 수 있어요.'
-    : `비밀번호를 정한 때: ${fmtTime(state.parentSetAt)} (부모님이 정한 게 아니라면 학생에게 확인해 주세요)`;
+let loginRole = 'parent';
+const LOGIN_TEXT = {
+  parent: {
+    setAt: () => state.parentSetAt,
+    setupTitle: '부모님 비밀번호 정하기', title: '부모님 로그인',
+    setupDesc: '처음 한 번만 정하면 돼요. 학생이 모르는 비밀번호로 6자 이상 정해 주세요. 이 비밀번호로만 체크와 승인을 할 수 있어요.',
+    desc: (t) => `비밀번호를 정한 때: ${t} (부모님이 정한 게 아니라면 학생에게 확인해 주세요)`,
+    done: '비밀번호를 정했어요. 이제 체크할 수 있어요.',
+  },
+  student: {
+    setAt: () => state.studentSetAt,
+    setupTitle: '학생 비밀번호 정하기', title: '학생 로그인',
+    setupDesc: '처음 한 번만 정하면 돼요. 6자 이상으로 정해 주세요. 로그인한 폰에서만 책 정답이 보이고, 내 답을 넣으면 자동으로 채점돼요.',
+    desc: (t) => `비밀번호를 정한 때: ${t}. 로그인하면 이 폰에서 책 정답을 쓸 수 있어요.`,
+    done: '학생 비밀번호를 정했어요. 이제 자동 채점을 쓸 수 있어요.',
+  },
+};
+
+function openLogin(role = 'parent') {
+  loginRole = role;
+  const T = LOGIN_TEXT[role];
+  const setup = !T.setAt();
+  $('loginTitle').textContent = setup ? T.setupTitle : T.title;
+  $('loginDesc').textContent = setup ? T.setupDesc : T.desc(fmtTime(T.setAt()));
   $('pw2Wrap').hidden = !setup;
   $('pw2').required = setup;
   $('pw1').autocomplete = setup ? 'new-password' : 'current-password';
@@ -810,7 +868,9 @@ function openLogin() {
 
 async function submitLogin(e) {
   e.preventDefault();
-  const setup = !state.parentSetAt;
+  const role = loginRole;
+  const T = LOGIN_TEXT[role];
+  const setup = !T.setAt();
   const pw = $('pw1').value;
   const err = $('loginError');
   err.textContent = '';
@@ -818,15 +878,16 @@ async function submitLogin(e) {
   if (setup && pw !== $('pw2').value) { err.textContent = '두 비밀번호가 달라요.'; return; }
   $('loginSubmit').disabled = true;
   try {
-    const { token } = await api(setup ? 'parent/setup' : 'parent/login', { password: pw });
-    setToken(token);
+    const { token } = await api(`${role}/${setup ? 'setup' : 'login'}`, { password: pw });
+    (role === 'parent' ? setToken : setStudentToken)(token);
     $('loginDialog').close();
-    toast(setup ? '비밀번호를 정했어요. 이제 체크할 수 있어요.' : '로그인했어요.');
+    toast(setup ? T.done : '로그인했어요.');
+    lastStateJson = '';
     await refresh();
   } catch (ex) {
     console.error(ex);
     err.textContent = ex.message;
-    if (ex.code === 'already_set') refresh();
+    if (ex.code === 'already_set') { lastStateJson = ''; refresh(); }
   } finally {
     $('loginSubmit').disabled = false;
   }
@@ -841,13 +902,25 @@ async function logout() {
   refresh();
 }
 
+async function studentLogout() {
+  try { await api('student/logout', {}); } catch { /* 이 폰에서는 로그아웃 */ }
+  setStudentToken('');
+  state.isStudent = false;
+  answersVersion = null;
+  ox.setAnswers(null);
+  lastStateJson = '';
+  render({ keepPlan: true });
+  toast('학생 로그아웃했어요.');
+  refresh();
+}
+
 // ---------------- 이벤트 ----------------
 
 $('roleBtn').addEventListener('click', async () => {
   if (isParent()) { setView('plan'); return; }
   await refresh(); // 비밀번호가 이미 정해졌는지 최신 상태로 확인
   if (isParent()) return;
-  openLogin();
+  openLogin('parent');
 });
 $('loginForm').addEventListener('submit', submitLogin);
 $('loginCancel').addEventListener('click', () => $('loginDialog').close());

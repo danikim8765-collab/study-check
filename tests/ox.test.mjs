@@ -138,3 +138,36 @@ test('추가한 책 검사', () => {
   assert.match(err({ sections: ['1', '2', '3', '4', '5', '6', '7'] }), /6개/);
   assert.match(err({ name: 'x'.repeat(21) }), /20자/);
 });
+
+test('정답 자동 채점', () => {
+  assert.equal(X.normAnswer('007'), '7');
+  assert.equal(X.normAnswer('0'), '0');
+  const ans = X.buildAnswers([[A, 'a1', 1, 1, 'c', '3'], [A, 'a1', 1, 2, 'n', '012']]);
+  const k1 = X.answerOf(ans, A, 'a1', 1, 1);
+  const k2 = X.answerOf(ans, A, 'a1', 1, 2);
+  assert.equal(X.grade(k1, '3'), 'O');
+  assert.equal(X.grade(k1, '4'), 'X');
+  assert.equal(X.grade(k2, '12'), 'O');      // 앞의 0은 상관없음
+  assert.equal(X.grade(null, '12'), 'X');
+  assert.equal(X.showAnswer('c', '3'), '③');
+  assert.equal(X.showAnswer('n', '120'), '120');
+  assert.equal(X.answerOf(ans, A, 'a1', 1, 3), null);
+  // 기록에 내 답이 같이 남는다
+  const idx = X.buildIndex(X.applyChanges({ marks: [] }, [{ t: 'mark', book: A, unit: 'a1', step: 1, num: 1, round: 0, res: 'X', date: '2027-01-04', ans: '4' }]));
+  assert.equal(X.problem(idx, A, 'a1', 1, 1).tries[0].ans, '4');
+  assert.deepEqual([...X.keyedSet([[A, 'a1', 1, 30]])], [[`${A}/a1/1`, 30]]);
+});
+
+test('정답 넣는 도구: 객관식·단답형 읽기, SQL 만들기', async () => {
+  const { parseAnswer, toSql } = await import('../tools/answers.mjs');
+  assert.deepEqual(parseAnswer('③'), { kind: 'c', answer: '3' });
+  assert.deepEqual(parseAnswer('012'), { kind: 'n', answer: '12' });
+  assert.throws(() => parseAnswer('3/4'), /읽을 수 없어요/);
+  const { sql, total } = toSql({ book: A, units: { a1: { 1: { start: 5, answers: '③ 12, ⑤' } } } }, 1);
+  assert.equal(total, 3);
+  assert.match(sql, /VALUES \('sbg-algebra', 'a1', 1, 5, 'c', '3', 1\)/);
+  assert.match(sql, /VALUES \('sbg-algebra', 'a1', 1, 7, 'c', '5', 1\)/);
+  assert.match(sql, /ox_steps .* VALUES \('sbg-algebra', 'a1', 1, 3, 5, 1\)/);
+  assert.match(sql, /UPDATE ox_marks SET result = CASE WHEN ans = '12'/);
+  assert.throws(() => toSql({ book: 'x', units: {} }), /책 id/);
+});

@@ -76,5 +76,32 @@ CREATE TABLE IF NOT EXISTS ox_marks (
   result TEXT NOT NULL,          -- O | T(△) | X
   date TEXT NOT NULL,            -- 푼 날 YYYY-MM-DD
   at INTEGER NOT NULL,
+  ans TEXT,                      -- 내가 쓴 답 (정답 자동 채점으로 기록했을 때). 나중에 생긴 칸이라 서버가 없으면 붙인다
   PRIMARY KEY (book, unit, step, num, round)
+);
+
+-- 책 정답 (저장소가 공개라서 코드가 아니라 여기에만 둔다. 학생 로그인한 폰에서만 받을 수 있음)
+-- 넣는 법: tools/answers.mjs
+CREATE TABLE IF NOT EXISTS ox_answers (
+  book TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  step INTEGER NOT NULL,
+  num INTEGER NOT NULL,
+  kind TEXT NOT NULL,            -- c 객관식(1~5) | n 단답형
+  answer TEXT NOT NULL,          -- 앞의 0을 뗀 숫자
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (book, unit, step, num)
+);
+
+-- 학생 비밀번호 (한 번만 만들 수 있음. 책 정답 보기용)
+CREATE TABLE IF NOT EXISTS student (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  salt TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS student_sessions (
+  token_hash TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
 );
