@@ -92,7 +92,8 @@ test('단원·책 통계는 첫 결과만, 문제 수·구분 안의 번호만 �
   assert.deepEqual([u.steps[1].solved, u.steps[2].solved], [3, 2]);
   const b = X.bookStats(idx, A);
   assert.equal(b.total, 9); // a2는 문제 수를 아직 안 적음
-  assert.equal(X.accuracy(b), 20);
+  assert.deepEqual([b.solved, b.O, b.T, b.X], [5, 1, 1, 3]);
+  assert.equal(X.accuracy, undefined); // 정답률은 안 씀 (△를 틀린 걸로 셀 수 없어서)
 });
 
 test('날짜별: 그날 처음 푼 문제, 책별로 거르기', () => {

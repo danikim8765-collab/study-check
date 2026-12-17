@@ -225,8 +225,7 @@ export function createOx(ctx) {
     out.push(
       h('section', { class: 'ox-card' },
         h('div', { class: 'ox-card-head' },
-          h('span', { class: 'ox-card-title' }, `${ser.name} ${X.subjectById(sub).name}`),
-          st.solved ? h('span', { class: 'ox-acc' }, `정답률 ${X.accuracy(st)}%`) : null),
+          h('span', { class: 'ox-card-title' }, `${ser.name} ${X.subjectById(sub).name}`)),
         statRow(st),
         st.total ? h('div', { class: 'ox-progress' },
           h('div', { class: 'ox-bar' }, h('i', { style: `width:${Math.min(100, Math.round((st.solved * 100) / st.total))}%` })),
@@ -661,7 +660,7 @@ export function createOx(ctx) {
       h('span', { class: 'ox-day-n' }, `${d.solved}문제`),
       h('span', { class: 'ox-day-r' }, d.X ? h('span', { class: 'c-X' }, `✕ ${d.X}`) : null, d.T ? h('span', { class: 'c-T' }, `△ ${d.T}`) : null,
         !d.X && !d.T ? h('span', { class: 'c-O' }, '다 맞음') : null),
-      h('span', { class: 'ox-day-p' }, `${X.accuracy(d)}%`)))));
+      ))));
     return out;
   }
 

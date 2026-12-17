@@ -465,7 +465,8 @@ try {
   // 25. 날짜별 기록 (부모님 폰에도 반영)
   await kid.click('.ox-back');
   await kid.click('.ox-row:has-text("날짜별 기록")');
-  assert.match(await kid.textContent('.ox-day'), /1\/6 \(수\).*10문제.*✕ 2.*△ 1.*70%/);
+  assert.match(await kid.textContent('.ox-day'), /1\/6 \(수\).*10문제.*✕ 2.*△ 1/);
+  assert.doesNotMatch(await kid.textContent('#oxArea'), /정답률|%/); // 정답률은 안 냄
   await mom.click('.ox-back');
   await mom.waitForFunction(() => /다시 볼 문제.*2문제/.test(document.querySelector('.ox-home').textContent));
   step('날짜별 기록, 부모님 폰에 실시간 반영');

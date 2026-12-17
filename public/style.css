@@ -18,6 +18,9 @@
   --shadow: 0 1px 2px rgba(0, 23, 51, .04);
   --radius: 20px;
   --bar: #ffffff;              /* 아래 탭·사이드바 */
+  /* 오답 표시 색: ✕ 틀림(몰랐던 문제) = 빨강에 가까운 주황, △ 헷갈림(맞혔지만 헷갈림) = 초록 */
+  --mk-x: #f25f1c; --mk-x-soft: #fff0e8;
+  --mk-t: #03b26c; --mk-t-soft: #e5f8ef;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -39,6 +42,8 @@
     --bad-soft: #3d2023;
     --shadow: none;
     --bar: #000000;
+    --mk-x: #ff7a3d; --mk-x-soft: #3a2116;
+    --mk-t: #2cc483; --mk-t-soft: #15301f;
     color-scheme: dark;
   }
 }
@@ -310,8 +315,8 @@ dialog.sheet h2 { margin: 0 0 8px; font-size: 22px; font-weight: 800; letter-spa
 .ox-lead.sub { font-size: 13px; color: var(--t-muted); margin-top: 0; }
 .ox-muted { color: var(--t-muted); font-size: 14px; }
 .c-O { color: var(--t-blue); }
-.c-T { color: var(--t-amber); }
-.c-X { color: var(--t-red); }
+.c-T { color: var(--mk-t); }
+.c-X { color: var(--mk-x); }
 
 .ox-card {
   background: var(--t-card); border-radius: 20px; padding: 20px; margin-bottom: 12px;
@@ -396,15 +401,15 @@ button.ox-cell:active { transform: scale(.93); }
 .ox-n { font-size: 11px; font-weight: 600; color: var(--t-muted); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .ox-cell .mk { font-size: 22px; font-weight: 800; line-height: 1; min-height: 22px; }
 .ox-cell.r-O { background: var(--t-blue-soft); }
-.ox-cell.r-T { background: var(--t-amber-soft); }
-.ox-cell.r-X { background: var(--t-red-soft); }
+.ox-cell.r-T { background: var(--mk-t-soft); }
+.ox-cell.r-X { background: var(--mk-x-soft); }
 .ox-again { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--t-muted); }
 .ox-again.mk-O { background: var(--t-blue); }
-.ox-again.mk-T { background: var(--t-amber); }
-.ox-again.mk-X { background: var(--t-red); }
+.ox-again.mk-T { background: var(--mk-t); }
+.ox-again.mk-X { background: var(--mk-x); }
 .mk-O { color: var(--t-blue); }
-.mk-T { color: var(--t-amber); }
-.mk-X { color: var(--t-red); }
+.mk-T { color: var(--mk-t); }
+.mk-X { color: var(--mk-x); }
 .mk.sm { font-size: 13px; font-weight: 800; }
 
 .ox-fill { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; color: var(--t-sub); flex-wrap: wrap; }
@@ -433,13 +438,13 @@ button.ox-cell:active { transform: scale(.93); }
   padding: 7px 2px 6px; font-size: 12px; font-weight: 700; color: var(--t-muted);
 }
 .ox-brush-mk { font-size: 22px; line-height: 1.1; font-weight: 800; }
-.ox-brush.b-X .ox-brush-mk { color: var(--t-red); }
-.ox-brush.b-T .ox-brush-mk { color: var(--t-amber); }
+.ox-brush.b-X .ox-brush-mk { color: var(--mk-x); }
+.ox-brush.b-T .ox-brush-mk { color: var(--mk-t); }
 .ox-brush.b-O .ox-brush-mk { color: var(--t-blue); }
 .ox-brush.b-E .ox-brush-mk { color: var(--t-muted); font-size: 19px; }
 .ox-brush.on { background: var(--t-fill); color: var(--t-text); }
-.ox-brush.on.b-X { background: var(--t-red-soft); color: var(--t-red); }
-.ox-brush.on.b-T { background: var(--t-amber-soft); color: var(--t-amber); }
+.ox-brush.on.b-X { background: var(--mk-x-soft); color: var(--mk-x); }
+.ox-brush.on.b-T { background: var(--mk-t-soft); color: var(--mk-t); }
 .ox-brush.on.b-O { background: var(--t-blue-soft); color: var(--t-blue); }
 
 /* 다시 볼 문제 */
@@ -455,17 +460,16 @@ button.ox-cell:active { transform: scale(.93); }
   width: 42px; height: 42px; border: 0; border-radius: 12px; font-size: 19px; font-weight: 800; background: var(--t-fill);
 }
 .ox-pick.p-O { color: var(--t-blue); }
-.ox-pick.p-T { color: var(--t-amber); }
-.ox-pick.p-X { color: var(--t-red); }
+.ox-pick.p-T { color: var(--mk-t); }
+.ox-pick.p-X { color: var(--mk-x); }
 .ox-pick:active { transform: scale(.92); }
 
 /* 날짜별 */
-.ox-day { display: grid; grid-template-columns: 82px 1fr auto 46px; align-items: center; gap: 8px; padding: 13px 20px; font-variant-numeric: tabular-nums; }
+.ox-day { display: grid; grid-template-columns: 82px 1fr auto; align-items: center; gap: 8px; padding: 13px 20px; font-variant-numeric: tabular-nums; }
 .ox-day + .ox-day { border-top: 1px solid var(--t-line); }
 .ox-day-d { font-weight: 700; font-size: 15px; }
 .ox-day-n { font-size: 15px; }
 .ox-day-r { display: flex; gap: 8px; font-size: 14px; font-weight: 700; }
-.ox-day-p { text-align: right; font-size: 13px; color: var(--t-muted); }
 
 /* 할 일 카드 안의 수분감 줄 */
 .ox-taskline { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
@@ -530,7 +534,7 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
 .ox-pad-head b { color: var(--text); font-size: 15px; }
 .ox-pad-kind { font-size: 12px; font-weight: 700; color: var(--muted); background: var(--fill); border-radius: 6px; padding: 1px 6px; }
 .ox-pad-last { font-size: 12px; color: var(--muted); }
-.ox-pad-last.r-X { color: var(--bad); font-weight: 600; }
+.ox-pad-last.r-X { color: var(--mk-x); font-weight: 600; }
 .ox-pad-skip { margin-left: auto; border: 0; background: none; color: var(--primary); font-size: 13px; font-weight: 700; padding: 4px 2px; }
 .ox-pad-none { margin: 4px 6px 8px; font-size: 13px; color: var(--muted); }
 .ox-pad-buf {

@@ -11,14 +11,14 @@
 //   modes: [[book, mode], ...]                                     책마다 채점 방식 ('auto' 내 답 넣어 채점 | 'ox' ○✕만). 없으면 'auto'
 // 정답(학생 로그인한 폰에만): [[book, unit, step, num, kind, answer], ...]  kind 'c' 객관식(1~5) | 'n' 단답형
 // step: 구분 순서 (1부터. 수분감은 1 = STEP 1, 2 = STEP 2)
-// res: 'O' 맞음, 'T' 헷갈림(△), 'X' 틀림
+// res: 'O' 맞음, 'T' 맞혔지만 헷갈림(△), 'X' 틀림 (정답률은 따로 내지 않음: △를 틀린 걸로 셀 수 없어서)
 
 import { SERIES, SUBJECTS, DEFAULT_SECTIONS, MAX_SECTIONS } from './books.js';
 
 export const RESULTS = ['O', 'T', 'X'];
 export const MODES = ['auto', 'ox'];
 export const MARK = { O: '○', T: '△', X: '✕' };
-export const MARK_NAME = { O: '맞음', T: '헷갈림', X: '틀림' };
+export const MARK_NAME = { O: '맞음', T: '맞혔지만 헷갈림', X: '틀림' };
 export const MAX_COUNT = 300;
 export const ID_RE = /^[a-z0-9-]{1,20}$/;
 export const SERIES_ID_RE = /^[a-z0-9]{1,12}$/;
@@ -207,7 +207,6 @@ function matches(p, f) {
 
 const emptyCount = () => ({ solved: 0, O: 0, T: 0, X: 0 });
 function add(c, res) { c.solved++; c[res]++; }
-export function accuracy(c) { return c.solved ? Math.round((c.O * 100) / c.solved) : 0; }
 
 /** 단원 하나: 구분별 문제 수·푼 수·결과 */
 export function unitStats(idx, b, u) {
