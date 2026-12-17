@@ -19,6 +19,9 @@
 - **Cloudflare D1** 데이터베이스(`study-check`)에 진도표, 체크, 요청, 계정(비밀번호는 해시로만)을 저장해요. 표 구조는 [`schema.sql`](schema.sql)에 있어요.
 - 체크·승인·진도표 반영은 서버(`functions/api/[[route]].js`)가 로그인 토큰으로 부모님 계정인지 확인한 뒤에만 처리해요.
 
+> **홈 화면에 앱처럼 두기**: 아이폰은 Safari에서 공유 버튼 → **홈 화면에 추가**, 안드로이드는 Chrome 메뉴 → **홈 화면에 추가**(또는 앱 설치).
+> 흰 바탕에 체크박스 아이콘으로 생기고, 누르면 주소창 없이 앱처럼 열려요. 아이폰은 홈 화면 앱과 Safari가 로그인을 따로 기억해서, 홈 화면 앱에서 한 번 더 로그인해야 해요.
+
 ## 2. 계정 만들기 (각자 처음 한 번)
 
 로그인 창은 하나예요. 계정은 **부모님 2개, 학생 1개**까지 만들 수 있어요.
@@ -142,6 +145,7 @@ npm run dev                          # 로컬 서버 (http://127.0.0.1:8788, 로
 node --test tests/logic.test.mjs tests/ox.test.mjs   # 계산·엑셀 해석·오답 기록 테스트
 npm run test:e2e                     # 로컬 Cloudflare에서 학생 폰 + 부모님 폰 흐름 테스트
 python3 tools/make_template.py       # public/template.xlsx 다시 만들기
+node tools/make_icons.mjs            # 앱 아이콘(public/icons/) 다시 만들기
 ```
 
 파일 구성: `public/`(화면: `index.html`, `style.css`, `app.js`, `logic.js`, 오답 기록: `books.js`·`ox.js`·`ox-ui.js`, `vendor/`), `functions/api/`(서버 API), `schema.sql`(DB 구조), `wrangler.toml`(Cloudflare 설정).
