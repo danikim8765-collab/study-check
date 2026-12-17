@@ -230,19 +230,39 @@ details.more summary { cursor: pointer; color: var(--primary); font-size: 14px; 
 .edit-row button { border: 0; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 18px; }
 .section-title { font-size: 15px; font-weight: 700; color: var(--sub); margin: 24px 6px 10px; }
 
-/* ---- 아래 탭 ---- */
+/* ---- 아래 탭 (아이패드에서는 왼쪽 사이드바) ---- */
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
   display: flex; justify-content: center;
   background: var(--card); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
+.side-brand { display: none; }
 .tab {
-  flex: 1; max-width: 140px; border: 0; background: none; padding: 14px 4px 16px;
-  font-size: 15px; font-weight: 600; color: var(--muted); position: relative;
+  flex: 1; max-width: 140px; border: 0; background: none; padding: 15px 4px 17px;
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  font-size: 15px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.tab-ic {
+  width: 20px; height: 20px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 .tab.on { color: var(--text); font-weight: 800; }
-.tab.on::before { content: ""; position: absolute; top: 6px; left: 50%; width: 4px; height: 4px; margin-left: -2px; background: var(--primary); border-radius: 50%; }
+.tab.on .tab-ic { stroke-width: 2.4; }
+.tab-icw { position: relative; display: flex; }
+.tab-icw .badge {
+  position: absolute; top: -7px; right: -11px; margin: 0;
+  min-width: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; font-weight: 700; text-align: center;
+}
+/* 기호가 글자 앞에 있을 때는 숫자 대신 빨간 점 (글자를 가리지 않게) */
+@media (min-width: 390px) and (max-width: 767px) {
+  .tab-icw .badge { top: -2px; right: -3px; min-width: 0; width: 9px; height: 9px; padding: 0; font-size: 0; line-height: 0; box-shadow: 0 0 0 2px var(--card); }
+}
+/* 좁은 폰에서는 글자가 잘리지 않게 기호를 위로 */
+@media (max-width: 389px) {
+  .tab { flex-direction: column; gap: 2px; padding: 9px 2px 10px; font-size: 12px; }
+  .tab-ic { width: 22px; height: 22px; }
+}
 .badge { display: inline-block; margin-left: 4px; background: var(--bad); color: #fff; border-radius: 99px; font-size: 12px; min-width: 20px; padding: 1px 6px; }
 
 /* ---- 로그인 시트 ---- */
@@ -537,3 +557,43 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
 .ox-student .ox-btn { margin-top: 0; flex: none; }
 .ox-reveal { justify-self: start; border: 0; background: var(--fill); color: var(--sub); border-radius: 8px; padding: 3px 9px; font-size: 12px; font-weight: 700; }
 .ox-reveal.on { background: var(--primary-soft); color: var(--primary); }
+
+/* ---- 아이패드 (넓은 화면): 왼쪽 사이드바 + 넓은 본문 ---- */
+@media (min-width: 768px) {
+  :root { --side: 220px; }
+  body { padding-left: var(--side); padding-bottom: 40px; }
+  .top, main { max-width: 700px; }
+  .top { padding-left: 24px; padding-right: 24px; }
+  .top .brand { visibility: hidden; }          /* 이름은 사이드바에 */
+  main { padding: 0 24px; }
+
+  .tabs {
+    top: 0; right: auto; width: var(--side);
+    flex-direction: column; justify-content: flex-start; gap: 4px;
+    border-top: 0; border-right: 1px solid var(--line);
+    padding: calc(22px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
+  }
+  .side-brand {
+    display: flex; align-items: center; gap: 10px; padding: 0 8px 22px;
+    font-size: 20px; font-weight: 800; letter-spacing: -0.03em; color: var(--text);
+  }
+  .side-brand img { width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 0 0 1px var(--line); }
+  .tab {
+    flex: none; max-width: none; justify-content: flex-start; gap: 12px;
+    padding: 12px 12px; border-radius: 14px; font-size: 16px;
+  }
+  .tab:hover { background: var(--fill); }
+  .tab.on { background: var(--fill); }
+  .tab-ic { width: 22px; height: 22px; }
+
+  .toast { left: calc(50% + var(--side) / 2); bottom: calc(32px + env(safe-area-inset-bottom)); }
+  .ox-dock { left: calc(50% + var(--side) / 2); bottom: calc(20px + env(safe-area-inset-bottom)); width: min(calc(100% - var(--side) - 48px), 600px); }
+  .ox-grid { grid-template-columns: repeat(10, 1fr); gap: 8px; }
+  .tasks .task { padding-top: 18px; padding-bottom: 18px; }
+}
+/* 아이패드 가로: 본문을 더 넓게 */
+@media (min-width: 1100px) {
+  :root { --side: 248px; }
+  .top, main { max-width: 820px; }
+  .ox-grid { grid-template-columns: repeat(12, 1fr); }
+}

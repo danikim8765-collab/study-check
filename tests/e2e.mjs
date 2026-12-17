@@ -51,8 +51,8 @@ const booksJs = readFileSync(path.join(ROOT, 'public/books.js'), 'utf8')
 assert.ok(booksJs.includes("'a1'"), '테스트용 단원을 못 넣었어요');
 
 const browser = await chromium.launch();
-async function phone() {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: Number(process.env.DPR || 1), locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+async function phone(viewport = { width: 390, height: 844 }) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: Number(process.env.DPR || 1), locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
   await ctx.route('**/books.js', (r) => r.fulfill({ contentType: 'text/javascript', body: booksJs }));
   const page = await ctx.newPage();
   await page.clock.setFixedTime(new Date(NOW));
@@ -721,6 +721,40 @@ try {
   await kid.waitForSelector('.ox-save.ok');
   assert.match(await kid.getAttribute('.ox-cell[data-num="1"]', 'class'), /r-O/);
   step('드릴 제로 1: 할 일 "Ch.3"에서 채점하기 → 그 단원 채점 화면 바로');
+
+  // 42. 탭 기호, 아이패드 화면 (세로: 사이드바, 가로: 더 넓게)
+  assert.equal(await kid.locator('.tab .tab-ic').count(), 4);
+  const tabBox = await kid.locator('.tab[data-view=day]').boundingBox();
+  const icBox = await kid.locator('.tab[data-view=day] .tab-ic').boundingBox();
+  const lblBox = await kid.locator('.tab[data-view=day] .tab-label').boundingBox();
+  assert.ok(icBox.x < lblBox.x && Math.abs((icBox.y + icBox.height / 2) - (lblBox.y + lblBox.height / 2)) < 4); // 폰: 기호가 글자 앞에
+  assert.ok(tabBox.y > 700);                                                       // 폰: 아래 탭
+  assert.equal(await kid.isVisible('.side-brand'), false);
+  for (const [name, vp] of [['19-ipad', { width: 820, height: 1180 }], ['20-ipad-landscape', { width: 1180, height: 820 }]]) {
+    const pad = await phone(vp);
+    await pad.evaluate((t) => localStorage.setItem('studycheck.token', t), await kid.evaluate(() => localStorage.getItem('studycheck.token')));
+    await pad.reload();
+    await pad.waitForSelector('#loading', { state: 'hidden' });
+    assert.equal(await pad.isVisible('.side-brand'), true);
+    const nav = await pad.locator('.tabs').boundingBox();
+    const main = await pad.locator('main').boundingBox();
+    assert.ok(nav.x === 0 && nav.height >= vp.height - 1 && nav.width < 300);      // 왼쪽 사이드바
+    assert.ok(main.x >= nav.width);                                                  // 본문은 사이드바 오른쪽
+    const t1 = await pad.locator('.tab[data-view=day]').boundingBox();
+    const t2 = await pad.locator('.tab[data-view=history]').boundingBox();
+    assert.ok(t2.y > t1.y && Math.abs(t2.x - t1.x) < 2);                           // 메뉴가 세로로
+    await shot(pad, `${name}-day`);
+    await pad.click('.tab[data-view=ox]');
+    await pad.click('.ox-chip:has-text("수분감")');
+    await pad.click('.ox-seg button:has-text("대수")');
+    await pad.click('.ox-row:has-text("삼각함수")');
+    await pad.waitForSelector('.ox-pad');
+    const dock = await pad.locator('.ox-dock').boundingBox();
+    assert.ok(dock.x > nav.width);                                                   // 입력판이 사이드바를 가리지 않음
+    await shot(pad, `${name}-ox`);
+    await pad.context().close();
+  }
+  step('탭 기호(폰: 글자 앞), 아이패드: 왼쪽 사이드바·넓은 본문');
 
   console.log('\nE2E 모두 통과');
 } finally {
