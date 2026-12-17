@@ -629,11 +629,11 @@ button.cal-cell:active { background: var(--fill); }
     padding: calc(22px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
   }
   .side-brand {
-    display: flex; align-items: center; gap: 12px; padding: 0 8px 24px;
-    font-size: 21px; font-weight: 800; letter-spacing: -0.03em; color: var(--text);
+    display: flex; align-items: center; gap: 9px; padding: 0 8px 24px;
+    font-size: 20px; font-weight: 800; letter-spacing: -0.03em; color: var(--text);
   }
   /* 로고는 테두리·바탕 없이 체크박스 마크만 (글자색을 따라가서 다크 모드면 흰색) */
-  .side-logo { display: block; width: 34px; height: 34px; flex: none; }
+  .side-logo { display: block; width: 24px; height: 24px; flex: none; }
   .tab {
     flex: none; max-width: none; justify-content: flex-start; gap: 12px;
     padding: 12px 12px; border-radius: 14px; font-size: 16px;
