@@ -7,7 +7,7 @@ import * as X from './ox.js';
 const QUEUE_KEY = 'studycheck.oxQueue';
 const BRUSHES = [
   { res: 'X', label: '틀림' },
-  { res: 'T', label: '헷갈림' },
+  { res: 'T', label: '한 번 더' },
   { res: 'O', label: '맞음' },
   { res: '', label: '지우기' },
 ];
@@ -183,7 +183,7 @@ export function createOx(ctx) {
     return h('div', { class: 'ox-stats' },
       h('div', null, h('b', null, c.solved), h('span', null, '푼 문제')),
       h('div', null, h('b', { class: 'c-O' }, c.O), h('span', null, '○ 맞음')),
-      h('div', null, h('b', { class: 'c-T' }, c.T), h('span', null, '△ 헷갈림')),
+      h('div', null, h('b', { class: 'c-T' }, c.T), h('span', null, '△ 한 번 더')),
       h('div', null, h('b', { class: 'c-X' }, c.X), h('span', null, '✕ 틀림')));
   }
 
@@ -547,7 +547,7 @@ export function createOx(ctx) {
       return out;
     }
     out.push(h('p', { class: 'ox-note' }, answering
-      ? '번호를 누르고 아래에서 내 답을 누르면 바로 채점돼요. 맞았지만 헷갈렸던 문제는 "표시 찍기"에서 △로 바꿔요.'
+      ? '번호를 누르고 아래에서 내 답을 누르면 바로 채점돼요. 맞았지만 한 번 더 볼 문제는 "표시 찍기"에서 △로 바꿔요.'
       : '아래에서 표시를 고르고 번호를 누르세요. 같은 표시를 한 번 더 누르면 지워져요. 누르는 대로 바로 저장돼요.'));
     const dock = h('div', { class: 'ox-dock' });
     if (canAnswer(b, u)) {

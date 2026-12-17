@@ -18,9 +18,9 @@
   --shadow: 0 1px 2px rgba(0, 23, 51, .04);
   --radius: 20px;
   --bar: #ffffff;              /* 아래 탭·사이드바 */
-  /* 오답 표시 색: ✕ 틀림(몰랐던 문제) = 빨강에 가까운 주황, △ 헷갈림(맞혔지만 헷갈림) = 초록 */
-  --mk-x: #f25f1c; --mk-x-soft: #fff0e8;
-  --mk-t: #03b26c; --mk-t-soft: #e5f8ef;
+  /* 오답 표시 색: ○ 맞음 = 파랑, △ 맞았지만 한 번 더 = 연한 파랑, ✕ 틀림(몰랐던 것 포함) = 빨강 */
+  --mk-x: #f04452; --mk-x-soft: #ffeeee;
+  --mk-t: #7ab4ff; --mk-t-soft: #f3f8ff;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -42,8 +42,8 @@
     --bad-soft: #3d2023;
     --shadow: none;
     --bar: #000000;
-    --mk-x: #ff7a3d; --mk-x-soft: #3a2116;
-    --mk-t: #2cc483; --mk-t-soft: #15301f;
+    --mk-x: #f66570; --mk-x-soft: #3d2023;
+    --mk-t: #8fc0ff; --mk-t-soft: #141c2a;
     color-scheme: dark;
   }
 }
