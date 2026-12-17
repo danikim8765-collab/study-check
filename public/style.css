@@ -18,9 +18,10 @@
   --shadow: 0 1px 2px rgba(0, 23, 51, .04);
   --radius: 20px;
   --bar: #ffffff;              /* 아래 탭·사이드바 */
-  /* 오답 표시 색: ○ 맞음 = 파랑, △ 맞았지만 한 번 더 = 연한 파랑, ✕ 틀림(몰랐던 것 포함) = 빨강 */
+  /* 오답 표시 색: ○ 맞음 = 파랑, ★ 틀렸다가 다시 맞힘 = 연한 파랑, △ 반만 맞음 = 노랑, ✕ 틀림 = 빨강 */
   --mk-x: #f04452; --mk-x-soft: #ffeeee;
-  --mk-t: #7ab4ff; --mk-t-soft: #f3f8ff;
+  --mk-s: #7ab4ff; --mk-s-soft: #f3f8ff;
+  --mk-t: #f2b300; --mk-t-soft: #fff8e0;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -43,7 +44,8 @@
     --shadow: none;
     --bar: #000000;
     --mk-x: #f66570; --mk-x-soft: #3d2023;
-    --mk-t: #8fc0ff; --mk-t-soft: #141c2a;
+    --mk-s: #8fc0ff; --mk-s-soft: #141c2a;
+    --mk-t: #ffc93d; --mk-t-soft: #33290f;
     color-scheme: dark;
   }
 }
@@ -315,6 +317,7 @@ dialog.sheet h2 { margin: 0 0 8px; font-size: 22px; font-weight: 800; letter-spa
 .ox-lead.sub { font-size: 13px; color: var(--t-muted); margin-top: 0; }
 .ox-muted { color: var(--t-muted); font-size: 14px; }
 .c-O { color: var(--t-blue); }
+.c-S { color: var(--mk-s); }
 .c-T { color: var(--mk-t); }
 .c-X { color: var(--mk-x); }
 
@@ -336,9 +339,9 @@ dialog.sheet h2 { margin: 0 0 8px; font-size: 22px; font-weight: 800; letter-spa
 }
 .ox-seg button.on { background: var(--t-card); color: var(--t-text); box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
 
-.ox-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 14px; text-align: center; }
+.ox-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 14px; text-align: center; }
 .ox-stats b { display: block; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.ox-stats span { font-size: 12px; color: var(--t-muted); }
+.ox-stats span { font-size: 11.5px; color: var(--t-muted); white-space: nowrap; letter-spacing: -0.04em; }
 .ox-progress { margin-top: 16px; display: grid; gap: 6px; font-size: 13px; color: var(--t-muted); }
 .ox-bar { height: 8px; background: var(--t-fill); border-radius: 99px; overflow: hidden; }
 .ox-bar > i { display: block; height: 100%; background: var(--t-blue); border-radius: 99px; }
@@ -401,13 +404,16 @@ button.ox-cell:active { transform: scale(.93); }
 .ox-n { font-size: 11px; font-weight: 600; color: var(--t-muted); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .ox-cell .mk { font-size: 22px; font-weight: 800; line-height: 1; min-height: 22px; }
 .ox-cell.r-O { background: var(--t-blue-soft); }
+.ox-cell.r-S { background: var(--mk-s-soft); }
 .ox-cell.r-T { background: var(--mk-t-soft); }
 .ox-cell.r-X { background: var(--mk-x-soft); }
 .ox-again { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--t-muted); }
 .ox-again.mk-O { background: var(--t-blue); }
+.ox-again.mk-S { background: var(--mk-s); }
 .ox-again.mk-T { background: var(--mk-t); }
 .ox-again.mk-X { background: var(--mk-x); }
 .mk-O { color: var(--t-blue); }
+.mk-S { color: var(--mk-s); }
 .mk-T { color: var(--mk-t); }
 .mk-X { color: var(--mk-x); }
 .mk.sm { font-size: 13px; font-weight: 800; }
@@ -432,18 +438,20 @@ button.ox-cell:active { transform: scale(.93); }
 }
 .ox-seg.dock { margin: 0; padding: 3px; border-radius: 12px; }
 .ox-seg.dock button { min-height: 32px; padding: 5px 4px; font-size: 14px; border-radius: 9px; }
-.ox-brushbar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.ox-brushbar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .ox-brush {
   display: grid; justify-items: center; gap: 0; border: 0; background: transparent; border-radius: 14px;
   padding: 7px 2px 6px; font-size: 12px; font-weight: 700; color: var(--t-muted);
 }
 .ox-brush-mk { font-size: 22px; line-height: 1.1; font-weight: 800; }
 .ox-brush.b-X .ox-brush-mk { color: var(--mk-x); }
+.ox-brush.b-S .ox-brush-mk { color: var(--mk-s); }
 .ox-brush.b-T .ox-brush-mk { color: var(--mk-t); }
 .ox-brush.b-O .ox-brush-mk { color: var(--t-blue); }
 .ox-brush.b-E .ox-brush-mk { color: var(--t-muted); font-size: 19px; }
 .ox-brush.on { background: var(--t-fill); color: var(--t-text); }
 .ox-brush.on.b-X { background: var(--mk-x-soft); color: var(--mk-x); }
+.ox-brush.on.b-S { background: var(--mk-s-soft); color: var(--mk-s); }
 .ox-brush.on.b-T { background: var(--mk-t-soft); color: var(--mk-t); }
 .ox-brush.on.b-O { background: var(--t-blue-soft); color: var(--t-blue); }
 
@@ -460,6 +468,7 @@ button.ox-cell:active { transform: scale(.93); }
   width: 42px; height: 42px; border: 0; border-radius: 12px; font-size: 19px; font-weight: 800; background: var(--t-fill);
 }
 .ox-pick.p-O { color: var(--t-blue); }
+.ox-pick.p-S { color: var(--mk-s); }
 .ox-pick.p-T { color: var(--mk-t); }
 .ox-pick.p-X { color: var(--mk-x); }
 .ox-pick:active { transform: scale(.92); }

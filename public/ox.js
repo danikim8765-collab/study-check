@@ -11,14 +11,14 @@
 //   modes: [[book, mode], ...]                                     책마다 채점 방식 ('auto' 내 답 넣어 채점 | 'ox' ○✕만). 없으면 'auto'
 // 정답(학생 로그인한 폰에만): [[book, unit, step, num, kind, answer], ...]  kind 'c' 객관식(1~5) | 'n' 단답형
 // step: 구분 순서 (1부터. 수분감은 1 = STEP 1, 2 = STEP 2)
-// res: 'O' 맞음, 'T' 맞았지만 한 번 더 볼 문제(△), 'X' 틀림 (처음부터 몰랐던 문제도 틀림). 정답률은 내지 않음
+// res: 'O' ○ 맞음, 'S' ★ 틀렸다가 다시 풀어 맞힘, 'T' △ 반만 맞음·풀다 말았음, 'X' ✕ 틀림 (처음부터 몰랐던 문제도). 정답률은 내지 않음
 
 import { SERIES, SUBJECTS, DEFAULT_SECTIONS, MAX_SECTIONS } from './books.js';
 
-export const RESULTS = ['O', 'T', 'X'];
+export const RESULTS = ['O', 'S', 'T', 'X'];
 export const MODES = ['auto', 'ox'];
-export const MARK = { O: '○', T: '△', X: '✕' };
-export const MARK_NAME = { O: '맞음', T: '맞았지만 한 번 더', X: '틀림' };
+export const MARK = { O: '○', S: '★', T: '△', X: '✕' };
+export const MARK_NAME = { O: '맞음', S: '다시 풀어 맞힘', T: '반만 맞음', X: '틀림' };
 export const MAX_COUNT = 300;
 export const ID_RE = /^[a-z0-9-]{1,20}$/;
 export const SERIES_ID_RE = /^[a-z0-9]{1,12}$/;
@@ -205,7 +205,7 @@ function matches(p, f) {
   return true;
 }
 
-const emptyCount = () => ({ solved: 0, O: 0, T: 0, X: 0 });
+const emptyCount = () => ({ solved: 0, O: 0, S: 0, T: 0, X: 0 });
 function add(c, res) { c.solved++; c[res]++; }
 
 /** 단원 하나: 구분별 문제 수·푼 수·결과 */
@@ -229,7 +229,7 @@ export function bookStats(idx, b) {
   for (const u of bookInfo(b)?.units || []) {
     const st = unitStats(idx, b, u.id);
     out.total += st.total;
-    for (const k of ['solved', 'O', 'T', 'X']) out[k] += st[k];
+    for (const k of ['solved', 'O', 'S', 'T', 'X']) out[k] += st[k];
   }
   return out;
 }
@@ -315,9 +315,11 @@ export function buildAnswers(rows = []) {
 
 export const answerOf = (answers, b, u, s, n) => answers.get(pkey(b, u, s, n)) || null;
 
-/** 내 답 채점: 'O' 또는 'X' */
-export function grade(key, given) {
-  return key && normAnswer(given) === key.answer ? 'O' : 'X';
+/** 내 답 채점: 'O' 또는 'X'. before = 그 문제의 이전 결과: 틀렸던(✕·★) 문제를 다시 맞히면 'S'(★) */
+export function grade(key, given, before = null) {
+  const ok = key && normAnswer(given) === key.answer;
+  if (!ok) return 'X';
+  return before === 'X' || before === 'S' ? 'S' : 'O';
 }
 
 /** 정답 보여 주기: 객관식은 ③, 단답형은 숫자 그대로 */

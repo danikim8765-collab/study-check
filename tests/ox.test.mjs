@@ -98,7 +98,7 @@ test('단원·책 통계는 첫 결과만, 문제 수·구분 안의 번호만 �
 
 test('날짜별: 그날 처음 푼 문제, 책별로 거르기', () => {
   const idx = X.buildIndex(raw);
-  assert.deepEqual(X.dayStats(idx, '2027-01-04'), { solved: 4, O: 1, T: 1, X: 2 });
+  assert.deepEqual(X.dayStats(idx, '2027-01-04'), { solved: 4, O: 1, S: 0, T: 1, X: 2 });
   assert.equal(X.dayStats(idx, '2027-01-04', { series: 'sbg' }).solved, 3);
   assert.equal(X.dayStats(idx, '2027-01-04', { book: 'neuron-algebra' }).solved, 1);
   assert.equal(X.dayStats(idx, '2027-01-12').solved, 0); // 다시 본 날은 새로 푼 문제가 아님
@@ -174,6 +174,28 @@ test('추가한 책 검사', () => {
   assert.match(err({ sections: [] }), /구분/);
   assert.match(err({ sections: ['1', '2', '3', '4', '5', '6', '7'] }), /6개/);
   assert.match(err({ name: 'x'.repeat(21) }), /20자/);
+});
+
+test('표시 4가지: ○ 맞음, ★ 다시 풀어 맞힘, △ 반만, ✕ 틀림', () => {
+  assert.deepEqual(X.RESULTS, ['O', 'S', 'T', 'X']);
+  assert.equal(X.MARK.S, '★');
+  const key = { kind: 'n', answer: '12' };
+  assert.equal(X.grade(key, '12'), 'O');
+  assert.equal(X.grade(key, '12', 'X'), 'S');   // 틀렸던 문제를 다시 맞힘 → ★
+  assert.equal(X.grade(key, '12', 'S'), 'S');
+  assert.equal(X.grade(key, '12', 'T'), 'O');
+  assert.equal(X.grade(key, '7', 'S'), 'X');
+  const idx = X.buildIndex({
+    steps: [['sbg-algebra', 'a1', 1, 4, 1]],
+    marks: [
+      ['sbg-algebra', 'a1', 1, 1, 0, 'O', '2027-01-04', 1], ['sbg-algebra', 'a1', 1, 2, 0, 'S', '2027-01-04', 1],
+      ['sbg-algebra', 'a1', 1, 3, 0, 'T', '2027-01-04', 1], ['sbg-algebra', 'a1', 1, 4, 0, 'X', '2027-01-04', 1],
+    ],
+  });
+  const u = X.unitStats(idx, 'sbg-algebra', 'a1');
+  assert.deepEqual([u.solved, u.O, u.S, u.T, u.X], [4, 1, 1, 1, 1]);
+  assert.deepEqual(X.reviewItems(idx, { book: 'sbg-algebra' }).map((p) => p.num).sort(), [2, 3, 4]); // ★도 다시 볼 문제
+  assert.equal(X.dayStats(idx, '2027-01-04').S, 1);
 });
 
 test('정답 자동 채점', () => {

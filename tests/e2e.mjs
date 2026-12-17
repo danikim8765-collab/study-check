@@ -811,6 +811,31 @@ try {
   }
   step('공부 달력: 날짜별 할 일·다 한 날 표시, 누르면 할 일 화면으로, 아이패드는 칸에 할 일 글자');
 
+  // 45. ★: 틀린 문제에 답을 다시 넣어 맞히면 ★ (다시 볼 문제에도), 표시 막대는 5개
+  await kid.click('.tab[data-view=ox]');
+  await kid.click('.ox-back').catch(() => {});
+  await kid.click('.ox-chip:has-text("드릴 제로 1")');
+  await kid.click('.ox-row:has-text("Ch.3")');
+  await kid.waitForSelector('.ox-pad');
+  await kid.click('.ox-cell[data-num="2"]');
+  await kid.click('.ox-keys.n .ox-key:text-is("5")');
+  await kid.click('.ox-key.ok');                                  // 2번: 5 → ✕ (정답 2)
+  await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="2"]').className.includes('r-X'));
+  await kid.click('.ox-cell[data-num="2"]');
+  await kid.click('.ox-keys.n .ox-key:text-is("2")');
+  await kid.click('.ox-key.ok');                                  // 다시 2 → ★
+  await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="2"]').className.includes('r-S'));
+  assert.equal(await kid.textContent('.ox-cell[data-num="2"] .mk'), '★');
+  await kid.waitForSelector('.ox-save.ok');
+  await kid.click('.ox-seg.dock button:has-text("표시 찍기")');
+  assert.deepEqual(await kid.locator('.ox-brush').allTextContents(), ['✕틀림', '△반만', '★다시 맞힘', '○맞음', '⌫지우기']);
+  await shot(kid, '25-star');
+  await kid.click('.ox-back');
+  await kid.click('.ox-row:has-text("다시 볼 문제")');
+  await kid.waitForSelector('.ox-rv:has-text("문제 · 2번")');
+  assert.match(await kid.textContent('.ox-rv:has-text("문제 · 2번") .ox-hist'), /★/);
+  step('★: 틀렸다가 답을 다시 넣어 맞히면 ★, 다시 볼 문제에도 올라옴');
+
   console.log('\nE2E 모두 통과');
 } finally {
   await browser.close();

@@ -7,7 +7,8 @@ import * as X from './ox.js';
 const QUEUE_KEY = 'studycheck.oxQueue';
 const BRUSHES = [
   { res: 'X', label: '틀림' },
-  { res: 'T', label: '한 번 더' },
+  { res: 'T', label: '반만' },
+  { res: 'S', label: '다시 맞힘' },
   { res: 'O', label: '맞음' },
   { res: '', label: '지우기' },
 ];
@@ -183,7 +184,8 @@ export function createOx(ctx) {
     return h('div', { class: 'ox-stats' },
       h('div', null, h('b', null, c.solved), h('span', null, '푼 문제')),
       h('div', null, h('b', { class: 'c-O' }, c.O), h('span', null, '○ 맞음')),
-      h('div', null, h('b', { class: 'c-T' }, c.T), h('span', null, '△ 한 번 더')),
+      h('div', null, h('b', { class: 'c-S' }, c.S), h('span', null, '★ 다시 맞힘')),
+      h('div', null, h('b', { class: 'c-T' }, c.T), h('span', null, '△ 반만')),
       h('div', null, h('b', { class: 'c-X' }, c.X), h('span', null, '✕ 틀림')));
   }
 
@@ -232,7 +234,7 @@ export function createOx(ctx) {
           h('span', null, `${st.total}문제 중 ${st.solved}문제 기록`)) : null),
       modeCard(book),
       h('section', { class: 'ox-card flush' },
-        listRow({ title: '다시 볼 문제', sub: `${ser.name}에서 ✕·△로 남은 문제`, right: review ? `${review}문제` : '없음', onclick: () => go('review', { filter: ser.id }) }),
+        listRow({ title: '다시 볼 문제', sub: `${ser.name}에서 ✕·△·★로 남은 문제`, right: review ? `${review}문제` : '없음', onclick: () => go('review', { filter: ser.id }) }),
         listRow({ title: '날짜별 기록', sub: '언제 몇 문제 풀었는지', onclick: () => go('days', { filter: ser.id }) })),
       h('div', { class: 'ox-section' }, '단원'),
     );
@@ -242,6 +244,7 @@ export function createOx(ctx) {
         const parts = [us.total ? `${us.solved}/${us.total}` : '문제 수를 아직 안 적었어요'];
         if (us.X) parts.push(`✕ ${us.X}`);
         if (us.T) parts.push(`△ ${us.T}`);
+        if (us.S) parts.push(`★ ${us.S}`);
         return listRow({
           title: u.name, sub: parts.join(' · '),
           right: us.total && us.solved === us.total ? '완료' : null,
@@ -353,8 +356,8 @@ export function createOx(ctx) {
     if (!key) return;
     const g = X.normAnswer(given);
     if (!X.ANS_RE.test(g)) return;
-    const res = X.grade(key, g);
     const p = X.problem(idx, b, u, sel.step, sel.num);
+    const res = X.grade(key, g, p ? p.tries[0].res : null); // 틀렸던 문제를 다시 맞히면 ★
     ui.last = { step: sel.step, num: sel.num, res, given: g, key };
     ui.sel = nextCell(b, u, sel.step, sel.num);
     ui.buf = '';
@@ -474,7 +477,7 @@ export function createOx(ctx) {
       return card;
     }
     card.append(h('div', { class: 'ox-mini' },
-      `${st.solved}/${st.total}`, st.X ? ` · ✕ ${st.X}` : '', st.T ? ` · △ ${st.T}` : '', st.O ? ` · ○ ${st.O}` : ''));
+      `${st.solved}/${st.total}`, st.X ? ` · ✕ ${st.X}` : '', st.T ? ` · △ ${st.T}` : '', st.S ? ` · ★ ${st.S}` : '', st.O ? ` · ○ ${st.O}` : ''));
 
     const answering = ansMode(b, u) && isKeyed(b, u, s);
     const grid = h('div', { class: 'ox-grid' });
@@ -653,13 +656,14 @@ export function createOx(ctx) {
       out.push(h('p', { class: 'ox-lead' }, '아직 기록한 문제가 없어요.'));
       return out;
     }
-    const sum = list.reduce((a, d) => ({ solved: a.solved + d.solved, X: a.X + d.X, T: a.T + d.T, O: a.O + d.O }), { solved: 0, X: 0, T: 0, O: 0 });
-    out.push(h('p', { class: 'ox-lead' }, `${list.length}일 동안 ${sum.solved}문제 · ✕ ${sum.X} · △ ${sum.T}`));
+    const sum = list.reduce((a, d) => ({ solved: a.solved + d.solved, X: a.X + d.X, T: a.T + d.T, S: a.S + d.S, O: a.O + d.O }), { solved: 0, X: 0, T: 0, S: 0, O: 0 });
+    out.push(h('p', { class: 'ox-lead' }, `${list.length}일 동안 ${sum.solved}문제 · ✕ ${sum.X} · △ ${sum.T} · ★ ${sum.S}`));
     out.push(h('section', { class: 'ox-card flush' }, list.map((d) => h('div', { class: 'ox-day' },
       h('span', { class: 'ox-day-d' }, L.formatShort(d.date)),
       h('span', { class: 'ox-day-n' }, `${d.solved}문제`),
       h('span', { class: 'ox-day-r' }, d.X ? h('span', { class: 'c-X' }, `✕ ${d.X}`) : null, d.T ? h('span', { class: 'c-T' }, `△ ${d.T}`) : null,
-        !d.X && !d.T ? h('span', { class: 'c-O' }, '다 맞음') : null),
+        d.S ? h('span', { class: 'c-S' }, `★ ${d.S}`) : null,
+        !d.X && !d.T && !d.S ? h('span', { class: 'c-O' }, '다 맞음') : null),
       ))));
     return out;
   }

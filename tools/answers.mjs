@@ -58,7 +58,8 @@ export function toSql(file, now = Date.now()) {
         const num = start + i;
         out.push(`INSERT INTO ox_answers (book, unit, step, num, kind, answer, updated_at) VALUES (${q(book)}, ${q(unit)}, ${step}, ${num}, ${q(a.kind)}, ${q(a.answer)}, ${now});`);
         // 이미 자동 채점한 기록은 새 정답으로 다시 채점 (△는 그대로)
-        out.push(`UPDATE ox_marks SET result = CASE WHEN ans = ${q(a.answer)} THEN 'O' ELSE 'X' END WHERE ${where} AND num = ${num} AND round = 0 AND ans IS NOT NULL AND result IN ('O', 'X');`);
+        // 자동 채점한 기록만 다시 채점 (★는 맞으면 ★ 그대로, △는 손대지 않음)
+        out.push(`UPDATE ox_marks SET result = CASE WHEN ans = ${q(a.answer)} THEN (CASE WHEN result = 'S' THEN 'S' ELSE 'O' END) ELSE 'X' END WHERE ${where} AND num = ${num} AND round = 0 AND ans IS NOT NULL AND result IN ('O', 'S', 'X');`);
       });
       out.push(`INSERT INTO ox_steps (book, unit, step, count, start, updated_at) VALUES (${q(book)}, ${q(unit)}, ${step}, ${parsed.length}, ${start}, ${now}) ON CONFLICT(book, unit, step) DO UPDATE SET count = excluded.count, start = excluded.start, updated_at = excluded.updated_at;`);
       total += parsed.length;
