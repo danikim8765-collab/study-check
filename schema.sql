@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS checks (
   date TEXT NOT NULL,
   task_id TEXT NOT NULL,
   checked_at INTEGER NOT NULL,
+  checked_by TEXT,               -- 체크한 부모님 아이디 (나중에 생긴 칸이라 서버가 없으면 붙인다)
   PRIMARY KEY (date, task_id)
 );
 
@@ -19,21 +20,26 @@ CREATE TABLE IF NOT EXISTS requests (
   note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL,          -- pending | approved | rejected | cancelled
   created_at INTEGER NOT NULL,
-  decided_at INTEGER
+  decided_at INTEGER,
+  decided_by TEXT                -- 승인·거절한 부모님 아이디
 );
 CREATE INDEX IF NOT EXISTS requests_created ON requests (created_at DESC);
 
--- 부모님 비밀번호 (한 번만 만들 수 있음)
-CREATE TABLE IF NOT EXISTS parent (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
+-- 계정: 부모님 2개, 학생 1개까지 (각자 처음 들어갈 때 만든다)
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  login TEXT NOT NULL UNIQUE,    -- 아이디 (영문은 소문자로 바꿔서 비교)
+  name TEXT NOT NULL,            -- 아이디 (적은 그대로. 체크한 사람으로 보인다)
+  role TEXT NOT NULL,            -- parent | student
   salt TEXT NOT NULL,
   hash TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
--- 부모님 로그인 세션 (토큰은 해시로만 저장)
-CREATE TABLE IF NOT EXISTS sessions (
+-- 로그인 세션 (토큰은 해시로만 저장)
+CREATE TABLE IF NOT EXISTS account_sessions (
   token_hash TEXT PRIMARY KEY,
+  account_id INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
 
@@ -100,15 +106,3 @@ CREATE TABLE IF NOT EXISTS ox_modes (
   updated_at INTEGER NOT NULL
 );
 
--- 학생 비밀번호 (한 번만 만들 수 있음. 책 정답 보기용)
-CREATE TABLE IF NOT EXISTS student (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  salt TEXT NOT NULL,
-  hash TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS student_sessions (
-  token_hash TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL
-);

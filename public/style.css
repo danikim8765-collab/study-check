@@ -136,7 +136,8 @@ button.task:active { transform: scale(.985); }
 .task .body { flex: 1; min-width: 0; }
 .task .subj { display: inline-block; font-size: 12px; font-weight: 700; color: var(--sub); background: var(--fill); border-radius: 6px; padding: 1px 7px; margin-bottom: 4px; }
 .task .text { display: block; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
-.task .time { font-size: 12px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.task .time { font-size: 12px; color: var(--muted); flex: none; text-align: right; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.task .time .by { color: var(--sub); font-weight: 600; }
 .task[disabled] { opacity: .6; }
 .task.pending { opacity: .55; }
 
@@ -251,6 +252,26 @@ dialog.sheet {
 }
 dialog.sheet::backdrop { background: rgba(0,0,0,.45); }
 dialog.sheet h2 { margin: 0 0 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.03em; }
+.role-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 4px; }
+.role-opt {
+  border: 0; border-radius: 14px; padding: 14px 8px; background: var(--fill); color: var(--sub);
+  font-size: 16px; font-weight: 700; display: grid; gap: 2px;
+}
+.role-opt small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.role-opt.on { background: var(--primary); color: #fff; }
+.role-opt.on small { color: rgba(255,255,255,.85); }
+.role-opt:disabled { opacity: .45; }
+.login-switch {
+  display: block; margin: 14px auto 0; border: 0; background: none; color: var(--primary);
+  font-size: 14px; font-weight: 600; padding: 6px 8px;
+}
+.login-switch[hidden] { display: none; }
+.acct { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.acct:first-of-type { border-top: 0; }
+.acct-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.acct-name { font-weight: 700; font-size: 16px; }
+.acct-sub { font-size: 13px; color: var(--muted); }
+.acct .btn { flex: none; }
 
 .toast {
   position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%);

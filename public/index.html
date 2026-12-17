@@ -12,7 +12,7 @@
 <body>
   <header class="top">
     <div class="brand">공부 체크</div>
-    <button id="roleBtn" class="role" type="button">학생 화면</button>
+    <button id="roleBtn" class="role" type="button">로그인</button>
   </header>
 
   <section id="totalBox" class="total" aria-live="polite">
@@ -66,8 +66,15 @@
 
   <dialog id="loginDialog" class="sheet">
     <form id="loginForm" method="dialog">
-      <h2 id="loginTitle">부모님 로그인</h2>
+      <h2 id="loginTitle">로그인</h2>
       <p id="loginDesc" class="muted"></p>
+      <div id="roleWrap" class="role-pick" role="radiogroup" aria-label="누구예요?" hidden>
+        <button type="button" class="role-opt" data-role="parent" role="radio">부모님</button>
+        <button type="button" class="role-opt" data-role="student" role="radio">학생</button>
+      </div>
+      <label class="field">아이디
+        <input id="loginName" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="12" required>
+      </label>
       <label class="field">비밀번호
         <input id="pw1" type="password" autocomplete="current-password" inputmode="text" minlength="6" required>
       </label>
@@ -79,6 +86,7 @@
         <button type="button" id="loginCancel" class="btn ghost">닫기</button>
         <button type="submit" id="loginSubmit" class="btn primary">로그인</button>
       </div>
+      <button type="button" id="loginSwitch" class="login-switch"></button>
     </form>
   </dialog>
 

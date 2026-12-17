@@ -89,30 +89,42 @@ try {
   await kid.click('.tab[data-view=day]');
   assert.match(await kid.textContent('#taskList'), /확정을 기다리고/);
 
-  // 4. 부모님 비밀번호 설정
+  // 4. 엄마 계정 만들기 (계정이 하나도 없으면 바로 '계정 만들기')
   await mom.click('#roleBtn');
   await mom.waitForSelector('#loginDialog[open]');
-  assert.match(await mom.textContent('#loginTitle'), /비밀번호 정하기/);
+  assert.match(await mom.textContent('#loginTitle'), /계정 만들기/);
+  await mom.fill('#loginName', '엄마');
   await mom.fill('#pw1', 'secret123');
+  await mom.fill('#pw2', 'secret123');
+  await mom.click('#loginSubmit');
+  assert.match(await mom.textContent('#loginError'), /부모님인지 학생인지/);
+  await mom.click('.role-opt[data-role=parent]');
+  assert.match(await mom.textContent('.role-opt[data-role=parent]'), /2자리 남음/);
+  await shot(mom, '01b-signup');
   await mom.fill('#pw2', 'secret999');
   await mom.click('#loginSubmit');
   assert.match(await mom.textContent('#loginError'), /두 비밀번호가 달라요/);
   await mom.fill('#pw2', 'secret123');
   await mom.click('#loginSubmit');
   await mom.waitForSelector('#roleBtn.parent');
-  step('부모님: 비밀번호 설정 → 부모님 모드');
+  assert.equal(await mom.textContent('#roleBtn'), '엄마 · 부모님');
+  step('엄마: 계정 만들기 (아이디·부모님) → 부모님 모드');
 
-  // 5. 학생 폰에서 부모님 로그인 시도 → 틀린 비밀번호 / 다시 설정 불가
+  // 5. 학생 폰에서 엄마 아이디로 로그인 시도 → 틀림
   await kid.click('#roleBtn');
   await kid.waitForSelector('#loginDialog[open]');
-  assert.match(await kid.textContent('#loginTitle'), /부모님 로그인/);
+  assert.match(await kid.textContent('#loginTitle'), /^로그인$/);
   assert.equal(await kid.isVisible('#pw2'), false);
+  await kid.fill('#loginName', '엄마');
   await kid.fill('#pw1', 'guess1234');
   await kid.click('#loginSubmit');
   await kid.waitForFunction(() => document.querySelector('#loginError').textContent.length > 0);
-  assert.match(await kid.textContent('#loginError'), /틀렸어요/);
+  assert.match(await kid.textContent('#loginError'), /아이디나 비밀번호가 틀렸어요/);
+  await kid.click('#loginSwitch');                         // 계정 만들기로 바꿔 보기
+  assert.match(await kid.textContent('#loginTitle'), /계정 만들기/);
+  assert.match(await kid.textContent('.role-opt[data-role=parent]'), /1자리 남음/);
   await kid.click('#loginCancel');
-  step('학생: 틀린 비밀번호로 로그인 실패');
+  step('학생: 틀린 비밀번호로 로그인 실패, 계정 만들기 자리 보기');
 
   // 6. 부모님이 확정 (두 번 눌러야 승인)
   await mom.click('.tab[data-view=plan]');
@@ -182,15 +194,19 @@ try {
       await post('api/check', { date: '2027-01-05', taskId: 'x', on: true }),
       await post('api/check', { date: '2027-01-05', taskId: 'x', on: true }, 'fake-token'),
       await post(`api/requests/${reqs.requests[0].id}/decide`, { status: 'approved' }),
-      await post('api/parent/setup', { password: 'kidpassword' }),
+      await post('api/account/signup', { name: '아빠', role: 'parent', password: 'dadpass1' }),   // 두 번째 부모님 자리
+      await post('api/account/signup', { name: '가짜', role: 'parent', password: 'kidpassword' }), // 부모님은 2명까지
+      await post('api/account/signup', { name: '엄마', role: 'student', password: 'kidpassword' }), // 아이디 겹침
+      await post('api/account/signup', { name: 'ab', role: 'admin', password: 'kidpassword' }),
+      await post('api/account/signup', { name: '너무긴아이디입니다열세글자', role: 'student', password: 'kidpassword' }),
     ];
   });
-  assert.deepEqual(denied, [403, 403, 403, 409]);
-  step('학생: 서버에 직접 체크·승인·비밀번호 재설정 시도 → 거부');
+  assert.deepEqual(denied, [403, 403, 403, 200, 409, 409, 400, 400]);
+  step('학생: 서버에 직접 체크·승인 → 거부, 계정은 부모님 2·학생 1까지');
 
   // 11-2. 부모님도 미래 날짜는 체크 불가 (서버에서 막음)
   const future = await mom.evaluate(async () => {
-    const token = localStorage.getItem('studycheck.parentToken');
+    const token = localStorage.getItem('studycheck.token');
     const st = await fetch('api/state').then((r) => r.json());
     const id = st.plan['2027-01-06'][0].id;
     return [
@@ -264,19 +280,45 @@ try {
   assert.equal(await mom.locator('#taskList button').count(), 0);
   step('부모님: 로그아웃하면 체크 불가');
 
-  // 16. 다시 로그인
+  // 16. 다시 로그인 (아이디 앞뒤 띄어쓰기는 상관없음)
   await mom.click('#roleBtn');
+  await mom.fill('#loginName', ' 엄마 ');
   await mom.fill('#pw1', 'secret123');
   await mom.click('#loginSubmit');
   await mom.waitForSelector('#roleBtn.parent');
   assert.ok(await mom.locator('#taskList button').count() > 0);
-  step('부모님: 다시 로그인');
+  const who = await mom.evaluate(() => fetch('api/state').then((r) => r.json()).then((st) => [
+    [...new Set(Object.values(st.checkedBy).flatMap((d) => Object.values(d)))],
+    st.requests.filter((r) => r.status === 'approved').map((r) => r.decidedBy),
+    st.accounts.map((a) => `${a.name}:${a.role}`),
+  ]));
+  assert.deepEqual(who, [['엄마'], ['엄마', '엄마'], ['엄마:parent', '아빠:parent']]);
+  assert.ok(await mom.locator('#taskList .time .by:text-is("엄마")').count() > 0); // 체크한 사람
+  step('부모님: 다시 로그인, 체크·승인에 누가 했는지 남음');
+
+  // 16-2. 엄마가 아빠 계정 지우기 (두 번 눌러야), 자기 계정은 못 지움
+  await mom.click('.tab[data-view=plan]');
+  await mom.click('.acct:has-text("아빠") button');
+  await mom.click('.acct:has-text("아빠") button:has-text("한 번 더")');
+  await mom.waitForFunction(() => !document.querySelector('#accountCard').textContent.includes('아빠'));
+  await mom.locator('#accountCard').scrollIntoViewIfNeeded();
+  await shot(mom, '08b-accounts');
+  assert.equal(await mom.locator('.acct:has-text("엄마") button:has-text("지우기")').count(), 0);
+  const selfDel = await mom.evaluate(() => fetch('api/account/delete', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${localStorage.getItem('studycheck.token')}` },
+    body: JSON.stringify({ name: '엄마' }),
+  }).then((r) => r.status));
+  assert.equal(selfDel, 400);
+  const kidDel = await kid.evaluate(() => fetch('api/account/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '엄마' }) }).then((r) => r.status));
+  assert.equal(kidDel, 403);
+  await mom.click('.tab[data-view=day]');
+  step('엄마: 다른 계정 지우기 (자기 계정·학생 폰은 못 지움)');
 
   // 17. 비밀번호 계속 틀리면 막힘 (한 시간에 IP당 10번)
   const codes = await kid.evaluate(async () => {
     const out = [];
     for (let i = 0; i < 11; i++) {
-      out.push(await fetch('api/parent/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: `guess${i}xx` }) }).then((r) => r.status));
+      out.push(await fetch('api/account/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '엄마', password: `guess${i}xx` }) }).then((r) => r.status));
     }
     return out;
   });
@@ -377,7 +419,7 @@ try {
   assert.equal(await mom.locator('div.ox-cell').count(), 12);
   assert.match(await mom.textContent('.ox-unit'), /볼 수만/);
   const momPost = await mom.evaluate(async () => {
-    const token = localStorage.getItem('studycheck.parentToken');
+    const token = localStorage.getItem('studycheck.token');
     return fetch('api/ox', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ changes: [{ t: 'mark', book: 'sbg-algebra', unit: 'a1', step: 1, num: 1, round: 0, res: 'X', date: '2027-01-06' }] }) }).then((r) => r.status);
   });
@@ -478,7 +520,7 @@ try {
   await mom.click('.ox-chip:has-text("쎈 수학")');
   assert.equal(await mom.locator('text=책 고치기').count(), 0);
   const momBook = await mom.evaluate(async () => {
-    const token = localStorage.getItem('studycheck.parentToken');
+    const token = localStorage.getItem('studycheck.token');
     return fetch('api/ox/books', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ op: 'save', book: { name: '몰래', subjects: ['algebra'], sections: ['A'], units: {} } }) }).then((r) => r.status);
   });
@@ -505,27 +547,30 @@ try {
   await kid.click('.ox-row:has-text("삼각함수")');
   await kid.waitForSelector('.ox-keyhint');
   assert.match(await kid.textContent('.ox-step[data-step="1"] .ox-mini'), /0\/5/); // 정답 수만큼 문제 수가 깔림
-  const locked = await kid.evaluate(async () => {
-    const token = localStorage.getItem('studycheck.parentToken');
+  const momToken = await mom.evaluate(() => localStorage.getItem('studycheck.token'));
+  const locked = await kid.evaluate(async (token) => {
     return [
       await fetch('api/ox/answers').then((r) => r.status),
       await fetch('api/ox/answers', { headers: { authorization: `Bearer ${token}` } }).then((r) => r.status),
-      await fetch('api/ox/answers', { headers: { 'x-student-token': 'fake' } }).then((r) => r.status),
+      await fetch('api/ox/answers', { headers: { authorization: 'Bearer fake' } }).then((r) => r.status),
     ];
-  });
+  }, momToken);
   assert.deepEqual(locked, [403, 403, 403]);
   step('정답: 학생 로그인 없이는 못 받음 (부모님 토큰·가짜 토큰도 거부)');
 
-  // 32. 학생 비밀번호 정하기
+  // 32. 학생 계정 만들기 (오답 화면에서 누르면 '학생'이 골라져 있음)
   await kid.click('.ox-keyhint .ox-btn');
   await kid.waitForSelector('#loginDialog[open]');
-  assert.match(await kid.textContent('#loginTitle'), /학생 비밀번호 정하기/);
+  assert.match(await kid.textContent('#loginTitle'), /계정 만들기/);
+  assert.match(await kid.textContent('.role-opt.on'), /학생/);
+  await kid.fill('#loginName', '도윤');
   await kid.fill('#pw1', 'study123');
   await kid.fill('#pw2', 'study123');
   await kid.click('#loginSubmit');
   await kid.waitForSelector('.ox-pad');
   assert.equal(await kid.locator('.ox-keyhint').count(), 0);
-  step('학생: 비밀번호 정하고 로그인 → 내 답 넣기 화면');
+  assert.equal(await kid.textContent('#roleBtn'), '도윤');
+  step('학생: 학생 계정 만들고 로그인 → 내 답 넣기 화면');
 
   // 33. 내 답 넣기: 처음 칸이 골라져 있고, 누르면 채점하고 다음 칸으로
   const cls1 = () => kid.$$eval('.ox-step[data-step="1"] .ox-cell', (els) => els.map((e) => (e.className.match(/r-(\w+)/)[1]) + (e.classList.contains('sel') ? '*' : '')).join(' '));
@@ -559,7 +604,7 @@ try {
   // 35. 내 답은 학생 폰에만 (공개 state에는 없음)
   const ansShape = await kid.evaluate(async () => {
     const pub = await fetch('api/state').then((r) => r.json());
-    const mine = await fetch('api/state', { headers: { 'x-student-token': localStorage.getItem('studycheck.studentToken') } }).then((r) => r.json());
+    const mine = await fetch('api/state', { headers: { authorization: `Bearer ${localStorage.getItem('studycheck.token')}` } }).then((r) => r.json());
     const pick = (st) => st.ox.marks.find((m) => m[1] === 'a2' && m[3] === 3);
     return [pick(pub).length, pick(mine)[8], pub.isStudent, mine.isStudent, pub.ox.keyed.length];
   });
@@ -597,16 +642,18 @@ try {
   // 39. 학생 로그아웃 → 정답 없음, 다시 로그인
   await kid.click('.ox-back');
   await kid.click('.ox-student .ox-btn');
-  await kid.waitForSelector('.ox-student:has-text("학생 로그인")');
+  await kid.waitForSelector('.ox-student:has-text("학생 계정 로그인")');
   await kid.click('.ox-row:has-text("삼각함수")');
   await kid.waitForSelector('.ox-keyhint');
   assert.equal(await kid.locator('.ox-pad, .ox-mine').count(), 0);
   await kid.click('.ox-keyhint .ox-btn');
-  assert.match(await kid.textContent('#loginTitle'), /학생 로그인/);
+  assert.match(await kid.textContent('#loginTitle'), /^로그인$/);            // 학생 자리는 찼으니 로그인
+  assert.equal(await kid.isVisible('#loginSwitch'), true);                  // 부모님 자리 하나 남음 → 계정 만들기도 보임
+  await kid.fill('#loginName', '도윤');
   await kid.fill('#pw1', 'study123');
   await kid.click('#loginSubmit');
   await kid.waitForSelector('.ox-pad');
-  step('학생: 로그아웃하면 정답이 사라지고, 다시 로그인 (부모님 쪽 잠김과 따로)');
+  step('학생: 로그아웃하면 정답이 사라지고, 다시 로그인 (엄마 아이디 잠김과 따로)');
 
   // 40. 책마다 채점 방식: ○✕만 찍기로 바꾸면 입력판 없이 표시만, 부모님은 보기만
   await kid.click('.ox-back');
@@ -624,7 +671,7 @@ try {
   await mom.waitForSelector('.ox-mode-ro:has-text("○✕만 찍기")', { timeout: 5000 });
   assert.equal(await mom.locator('.ox-mode button').count(), 0);
   const momMode = await mom.evaluate(() => fetch('api/ox', {
-    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${localStorage.getItem('studycheck.parentToken')}` },
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${localStorage.getItem('studycheck.token')}` },
     body: JSON.stringify({ changes: [{ t: 'mode', book: 'sbg-algebra', mode: 'auto' }] }),
   }).then((r) => r.status));
   assert.equal(momMode, 403);

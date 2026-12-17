@@ -19,7 +19,7 @@ const SECTION_PRESETS = [
 
 /**
  * ctx: { h, api, toast, isParent(), isStudent(), today(), rerender(), refresh(), bump(), goDay(date), openTab(),
- *        openStudentLogin(), studentLogout() }
+ *        openStudentLogin(), studentLogout(), myName() }
  */
 export function createOx(ctx) {
   const { h } = ctx;
@@ -268,9 +268,9 @@ export function createOx(ctx) {
     } else {
       out.push(h('div', { class: 'ox-section' }, '정답 자동 채점'));
       out.push(h('section', { class: 'ox-card ox-student' }, ctx.isStudent()
-        ? [h('div', null, h('b', null, '학생 로그인됨'), h('p', null, '정답이 들어 있는 단원은 내 답을 넣으면 바로 채점돼요.')),
+        ? [h('div', null, h('b', null, `${ctx.myName() || '학생'} 로그인됨`), h('p', null, '정답이 들어 있는 단원은 내 답을 넣으면 바로 채점돼요.')),
           h('button', { class: 'ox-btn gray small', type: 'button', onclick: () => ctx.studentLogout() }, '로그아웃')]
-        : [h('div', null, h('b', null, '학생 로그인'), h('p', null, '책 정답은 학생 로그인한 폰에서만 보여요.')),
+        : [h('div', null, h('b', null, '학생 계정 로그인'), h('p', null, '책 정답은 학생 계정으로 로그인한 폰에서만 보여요.')),
           h('button', { class: 'ox-btn small', type: 'button', onclick: () => ctx.openStudentLogin() }, '로그인')]));
     }
     return out;
@@ -536,8 +536,8 @@ export function createOx(ctx) {
     if (!ro && autoGrade(b, u) && !ctx.isStudent()) {
       out.push(h('section', { class: 'ox-card ox-keyhint' },
         h('b', null, '이 단원은 정답이 들어 있어요'),
-        h('p', null, '학생 로그인하면 내 답을 넣어서 자동으로 채점할 수 있어요.'),
-        h('button', { class: 'ox-btn', type: 'button', onclick: () => ctx.openStudentLogin() }, '학생 로그인')));
+        h('p', null, '학생 계정으로 로그인하면 내 답을 넣어서 자동으로 채점할 수 있어요.'),
+        h('button', { class: 'ox-btn', type: 'button', onclick: () => ctx.openStudentLogin() }, '학생 계정 로그인')));
     }
     const answering = ansMode(b, u);
     if (answering && ui.sel && !isKeyed(b, u, ui.sel.step)) ui.sel = null;

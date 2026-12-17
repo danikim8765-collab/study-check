@@ -1,12 +1,12 @@
 // 공부 체크 서버 API (Cloudflare Pages Functions + D1)
 //
 // 누구나:   GET  /api/state, POST /api/requests, POST /api/requests/:id/cancel
-// 부모님만: POST /api/check, POST /api/requests/:id/decide, POST /api/parent/logout
-// 학생만:   POST /api/ox (오답 O/△/X 기록), POST /api/ox/books (책 추가·고치기·지우기)
-//           부모님 모드에서는 볼 수만 있음
-// 학생 로그인: POST /api/student/setup (한 번만), /api/student/login, /api/student/logout
-//           GET /api/ox/answers (책 정답: 학생 로그인한 폰에서만)
-// 로그인:   POST /api/parent/setup (한 번만), POST /api/parent/login
+// 부모님만: POST /api/check, POST /api/requests/:id/decide, POST /api/account/delete
+// 학생 쪽:  POST /api/ox (오답 O/△/X 기록), POST /api/ox/books (책 추가·고치기·지우기)
+//           부모님 계정으로는 볼 수만 있음
+// 학생 계정만: GET /api/ox/answers (책 정답)
+// 계정:     POST /api/account/signup (부모님 2개·학생 1개까지), /api/account/login, /api/account/logout
+//           로그인 토큰은 Authorization: Bearer 헤더로 온다
 
 import { todayKST, applyRequest, newId } from '../../public/logic.js';
 import { BOOK_ID_RE, RESULTS, MODES, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer } from '../../public/ox.js';
@@ -69,23 +69,34 @@ async function readJson(request) {
   try { return JSON.parse(text || '{}'); } catch { fail(400, 'bad_json', '잘못된 요청이에요.'); }
 }
 
-// 부모님 토큰은 Authorization 헤더, 학생 토큰은 X-Student-Token 헤더로 온다
-const ROLES = {
-  parent: { table: 'parent', sessions: 'sessions', name: '부모님', token: (r) => (r.headers.get('authorization') || '').match(/^Bearer (.+)$/)?.[1] },
-  student: { table: 'student', sessions: 'student_sessions', name: '학생', token: (r) => r.headers.get('x-student-token') || null },
-};
+// ---------- 계정 (부모님 2명, 학생 1명) ----------
 
-async function hasSession(env, request, role) {
-  const R = ROLES[role];
-  const t = R.token(request);
-  if (!t) return false;
-  if (role === 'student') await ensureOx(env);
-  const row = await env.DB.prepare(`SELECT 1 FROM ${R.sessions} WHERE token_hash = ?`).bind(await sha256(t)).first();
-  return !!row;
+const ROLE_MAX = { parent: 2, student: 1 };
+const bearer = (r) => (r.headers.get('authorization') || '').match(/^Bearer (.+)$/)?.[1] || null;
+
+/** 아이디: 띄어쓰기 빼고 한글·영문·숫자·_- 1~12자. 영문 대소문자는 같은 것으로 본다 */
+const cleanName = (s) => (typeof s === 'string' ? s.normalize('NFC').replace(/\s+/g, '') : '');
+const NAME_RE = /^[\p{L}\p{N}_-]{1,12}$/u;
+const loginKey = (name) => name.toLowerCase();
+
+const meCache = new WeakMap();
+/** 이 요청을 보낸 계정 { id, name, role } (로그인 안 했으면 null) */
+function whoAmI(env, request) {
+  if (!meCache.has(request)) {
+    meCache.set(request, (async () => {
+      const t = bearer(request);
+      if (!t) return null;
+      await ensureOx(env);
+      return (await env.DB.prepare(
+        'SELECT a.id, a.name, a.role FROM account_sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?',
+      ).bind(await sha256(t)).first()) || null;
+    })());
+  }
+  return meCache.get(request);
 }
 
-const isParent = (env, request) => hasSession(env, request, 'parent');
-const isStudent = (env, request) => hasSession(env, request, 'student');
+const isParent = async (env, request) => (await whoAmI(env, request))?.role === 'parent';
+const isStudent = async (env, request) => (await whoAmI(env, request))?.role === 'student';
 
 async function requireParent(env, request) {
   if (!(await isParent(env, request))) fail(403, 'not_parent', '부모님만 할 수 있어요.');
@@ -121,7 +132,7 @@ function cleanDays(days, { allowEmptyDays }) {
   return out;
 }
 
-// ---------- 수분감 기록 표 (없으면 만든다: 이미 배포된 DB에 따로 손대지 않아도 되게) ----------
+// ---------- 계정·오답 기록 표 (없으면 만든다: 이미 배포된 DB에 따로 손대지 않아도 되게) ----------
 
 const OX_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ox_steps (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
@@ -134,17 +145,24 @@ const OX_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ox_answers (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
     num INTEGER NOT NULL, kind TEXT NOT NULL, answer TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (book, unit, step, num))`,
   `CREATE TABLE IF NOT EXISTS ox_modes (book TEXT PRIMARY KEY, mode TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS student (id INTEGER PRIMARY KEY CHECK (id = 1), salt TEXT NOT NULL, hash TEXT NOT NULL, created_at INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS student_sessions (token_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+    role TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS account_sessions (token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
+];
+// 나중에 생긴 칸: 없으면 붙인다 [표, 칸, 정의]
+const ADD_COLUMNS = [
+  ['ox_marks', 'ans', 'TEXT'],          // 내 답
+  ['checks', 'checked_by', 'TEXT'],     // 체크한 부모님 아이디
+  ['requests', 'decided_by', 'TEXT'],   // 승인·거절한 부모님 아이디
 ];
 let oxReady = null;
 function ensureOx(env) {
   oxReady ||= (async () => {
     await env.DB.batch(OX_SCHEMA.map((q) => env.DB.prepare(q)));
-    // 처음 만든 ox_marks에는 '내 답' 칸이 없었다: 없으면 붙인다
-    const cols = await env.DB.prepare('PRAGMA table_info(ox_marks)').all();
-    if (!cols.results.some((c) => c.name === 'ans')) {
-      try { await env.DB.prepare('ALTER TABLE ox_marks ADD COLUMN ans TEXT').run(); } catch (e) { if (!/duplicate/i.test(String(e))) throw e; }
+    for (const [table, col, def] of ADD_COLUMNS) {
+      const cols = await env.DB.prepare(`PRAGMA table_info(${table})`).all();
+      if (cols.results.some((c) => c.name === col)) continue;
+      try { await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`).run(); } catch (e) { if (!/duplicate/i.test(String(e))) throw e; }
     }
   })().catch((e) => { oxReady = null; throw e; });
   return oxReady;
@@ -154,48 +172,53 @@ function ensureOx(env) {
 
 async function getState(env, request) {
   await ensureOx(env);
-  const student = await isStudent(env, request);
-  const [planRow, checkRows, parentRow, reqRows, parent, oxSteps, oxMarks, oxBooks, studentRow, keyed, oxModes] = await Promise.all([
+  const me = await whoAmI(env, request);
+  const student = me?.role === 'student';
+  const [planRow, checkRows, accountRows, reqRows, oxSteps, oxMarks, oxBooks, keyed, oxModes] = await Promise.all([
     env.DB.prepare('SELECT days, updated_at FROM plan WHERE id = 1').first(),
-    env.DB.prepare('SELECT date, task_id, checked_at FROM checks').all(),
-    env.DB.prepare('SELECT created_at FROM parent WHERE id = 1').first(),
+    env.DB.prepare('SELECT date, task_id, checked_at, checked_by FROM checks').all(),
+    env.DB.prepare('SELECT name, role, created_at FROM accounts ORDER BY created_at').all(),
     env.DB.prepare('SELECT * FROM requests ORDER BY created_at DESC LIMIT 60').all(),
-    isParent(env, request),
     env.DB.prepare('SELECT book, unit, step, count, start FROM ox_steps').raw(),
     // 내 답(ans)은 학생 로그인한 폰에만 보낸다 (맞힌 문제의 내 답 = 정답이라서)
     env.DB.prepare(`SELECT book, unit, step, num, round, result, date, at${student ? ', ans' : ''} FROM ox_marks`).raw(),
     loadBooks(env),
-    env.DB.prepare('SELECT created_at FROM student WHERE id = 1').first(),
     // 정답이 들어 있는 구분 목록과 마지막으로 바뀐 때 (정답 자체는 아님)
     env.DB.prepare('SELECT book, unit, step, COUNT(*) AS n, MAX(updated_at) AS v FROM ox_answers GROUP BY book, unit, step').raw(),
     env.DB.prepare('SELECT book, mode FROM ox_modes').raw(),
   ]);
   const checks = {};
-  for (const r of checkRows.results) (checks[r.date] ||= {})[r.task_id] = r.checked_at;
+  const checkedBy = {};
+  for (const r of checkRows.results) {
+    (checks[r.date] ||= {})[r.task_id] = r.checked_at;
+    if (r.checked_by) (checkedBy[r.date] ||= {})[r.task_id] = r.checked_by;
+  }
   return json({
     plan: planRow ? JSON.parse(planRow.days) : {},
     planUpdatedAt: planRow ? planRow.updated_at : null,
     checks,
-    parentSetAt: parentRow ? parentRow.created_at : null,
+    checkedBy,
+    accounts: accountRows.results.map((r) => ({ name: r.name, role: r.role, createdAt: r.created_at })),
+    me: me ? { name: me.name, role: me.role } : null,
     requests: reqRows.results.map((r) => ({
       id: r.id, kind: r.kind, days: JSON.parse(r.days), note: r.note, status: r.status,
-      createdAt: r.created_at, decidedAt: r.decided_at,
+      createdAt: r.created_at, decidedAt: r.decided_at, decidedBy: r.decided_by || null,
     })),
     ox: {
       books: oxBooks, steps: oxSteps, marks: oxMarks, modes: oxModes,
       keyed: keyed.map(([b, u, s, n]) => [b, u, s, n]),
       answersVersion: keyed.reduce((m, r) => Math.max(m, r[4] || 0), 0),
     },
-    isParent: parent,
+    isParent: me?.role === 'parent',
     isStudent: student,
-    studentSetAt: studentRow ? studentRow.created_at : null,
     today: today(env),
   });
 }
 
-async function issueSession(env, role = 'parent') {
+async function issueSession(env, accountId) {
   const token = randomB64(32);
-  await env.DB.prepare(`INSERT INTO ${ROLES[role].sessions} (token_hash, created_at) VALUES (?, ?)`).bind(await sha256(token), Date.now()).run();
+  await env.DB.prepare('INSERT INTO account_sessions (token_hash, account_id, created_at) VALUES (?, ?, ?)')
+    .bind(await sha256(token), accountId, Date.now()).run();
   return token;
 }
 
@@ -203,28 +226,40 @@ function checkPasswordShape(pw) {
   if (typeof pw !== 'string' || pw.length < 6 || pw.length > 100) fail(400, 'weak_password', '비밀번호는 6자 이상이어야 해요.');
 }
 
-/** 비밀번호 정하기 (부모님·학생 각각 한 번만) */
-async function roleSetup(env, request, role) {
-  const R = ROLES[role];
-  if (role === 'student') await ensureOx(env);
-  const { password } = await readJson(request);
+/** 계정 만들기: 부모님은 2개, 학생은 1개까지. 만들면 바로 로그인된다 */
+async function signup(env, request) {
+  await ensureOx(env);
+  const { name: rawName, role, password } = await readJson(request);
+  if (!ROLE_MAX[role]) fail(400, 'bad_role', '부모님인지 학생인지 골라 주세요.');
+  const name = cleanName(rawName);
+  if (!NAME_RE.test(name)) fail(400, 'bad_name', '아이디는 띄어쓰기 없이 한글·영문·숫자로 12자 이내로 적어 주세요.');
   checkPasswordShape(password);
   const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
   const hash = await hashPassword(password, salt);
-  const res = await env.DB.prepare(
-    `INSERT INTO ${R.table} (id, salt, hash, created_at) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-  ).bind(salt, hash, Date.now()).run();
-  if (!res.meta.changes) fail(409, 'already_set', `이미 ${R.name} 비밀번호가 정해져 있어요. 로그인해 주세요.`);
-  return json({ token: await issueSession(env, role) });
+  let res;
+  try {
+    // 자리가 남아 있을 때만 넣는다 (동시에 만들어도 넘치지 않게)
+    res = await env.DB.prepare(
+      `INSERT INTO accounts (login, name, role, salt, hash, created_at)
+       SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM accounts WHERE role = ?) < ?`,
+    ).bind(loginKey(name), name, role, salt, hash, Date.now(), role, ROLE_MAX[role]).run();
+  } catch (e) {
+    if (/unique/i.test(String(e))) fail(409, 'name_taken', '이미 있는 아이디예요. 다른 아이디를 적어 주세요.');
+    throw e;
+  }
+  if (!res.meta.changes) {
+    fail(409, 'role_full', role === 'parent' ? '부모님 계정은 이미 2개 있어요. 로그인해 주세요.' : '학생 계정은 이미 있어요. 로그인해 주세요.');
+  }
+  const row = await env.DB.prepare('SELECT id FROM accounts WHERE login = ?').bind(loginKey(name)).first();
+  return json({ token: await issueSession(env, row.id), me: { name, role } });
 }
 
-async function roleLogin(env, request, role) {
-  const R = ROLES[role];
-  if (role === 'student') await ensureOx(env);
-  const { password } = await readJson(request);
-  // IP당 틀린 횟수는 부모님·학생 따로 센다 (학생이 틀려서 부모님 로그인이 막히지 않게). 전체 횟수는 같이 센다
-  const rawIp = request.headers.get('cf-connecting-ip') || 'unknown';
-  const ip = role === 'parent' ? rawIp : `${role}:${rawIp}`;
+async function login(env, request) {
+  await ensureOx(env);
+  const { name: rawName, password } = await readJson(request);
+  const name = cleanName(rawName);
+  // 틀린 횟수는 IP + 아이디마다 센다 (한 계정을 계속 틀려도 다른 계정 로그인은 안 막히게). 전체 횟수는 같이 센다
+  const ip = `${request.headers.get('cf-connecting-ip') || 'unknown'}:${loginKey(name).slice(0, 12)}`;
   const hourAgo = Date.now() - 3600_000;
   const [mine, all] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip = ? AND at > ?').bind(ip, hourAgo).first(),
@@ -233,23 +268,39 @@ async function roleLogin(env, request, role) {
   if (mine.n >= FAIL_LIMIT_PER_IP || all.n >= FAIL_LIMIT_TOTAL) {
     fail(429, 'too_many', '비밀번호를 너무 많이 틀렸어요. 1시간 뒤에 다시 해 주세요.');
   }
-  const row = await env.DB.prepare(`SELECT salt, hash FROM ${R.table} WHERE id = 1`).first();
-  if (!row) fail(404, 'not_set', `아직 ${R.name} 비밀번호가 정해지지 않았어요.`);
-  const ok = typeof password === 'string' && safeEqual(await hashPassword(password, row.salt), row.hash);
+  const row = name ? await env.DB.prepare('SELECT id, name, role, salt, hash FROM accounts WHERE login = ?').bind(loginKey(name)).first() : null;
+  const ok = row && typeof password === 'string' && safeEqual(await hashPassword(password, row.salt), row.hash);
   if (!ok) {
     await env.DB.batch([
       env.DB.prepare('INSERT INTO login_fails (ip, at) VALUES (?, ?)').bind(ip, Date.now()),
       env.DB.prepare('DELETE FROM login_fails WHERE at < ?').bind(Date.now() - 86400_000),
     ]);
-    fail(401, 'wrong_password', '비밀번호가 틀렸어요.');
+    fail(401, 'wrong_password', '아이디나 비밀번호가 틀렸어요.');
   }
-  return json({ token: await issueSession(env, role) });
+  return json({ token: await issueSession(env, row.id), me: { name: row.name, role: row.role } });
 }
 
-async function roleLogout(env, request, role) {
-  const R = ROLES[role];
-  const t = R.token(request);
-  if (t) await env.DB.prepare(`DELETE FROM ${R.sessions} WHERE token_hash = ?`).bind(await sha256(t)).run();
+async function logout(env, request) {
+  const t = bearer(request);
+  if (t) {
+    await ensureOx(env);
+    await env.DB.prepare('DELETE FROM account_sessions WHERE token_hash = ?').bind(await sha256(t)).run();
+  }
+  return json({ ok: true });
+}
+
+/** 계정 지우기: 부모님만, 자기 계정은 못 지움 (비밀번호를 잊었거나 모르는 계정이 생겼을 때) */
+async function deleteAccount(env, request) {
+  const me = await whoAmI(env, request);
+  if (me?.role !== 'parent') fail(403, 'not_parent', '부모님만 할 수 있어요.');
+  const name = cleanName((await readJson(request)).name);
+  const row = name ? await env.DB.prepare('SELECT id FROM accounts WHERE login = ?').bind(loginKey(name)).first() : null;
+  if (!row) fail(404, 'no_account', '없는 계정이에요.');
+  if (row.id === me.id) fail(400, 'self', '지금 로그인한 계정은 지울 수 없어요.');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM account_sessions WHERE account_id = ?').bind(row.id),
+    env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(row.id),
+  ]);
   return json({ ok: true });
 }
 
@@ -262,13 +313,14 @@ async function getAnswers(env, request) {
 
 async function setCheck(env, request) {
   await requireParent(env, request);
+  const me = await whoAmI(env, request);
   const { date, taskId, on } = await readJson(request);
   if (typeof date !== 'string' || !DATE_RE.test(date) || typeof taskId !== 'string') fail(400, 'bad_check', '잘못된 요청이에요.');
   if (date > today(env)) fail(400, 'future', '아직 오지 않은 날은 체크할 수 없어요.');
   const plan = await loadPlan(env);
   if (!(plan[date] || []).some((t) => t.id === taskId)) fail(404, 'no_task', '진도표에 없는 항목이에요. 새로고침해 주세요.');
   if (on) {
-    await env.DB.prepare('INSERT OR IGNORE INTO checks (date, task_id, checked_at) VALUES (?, ?, ?)').bind(date, taskId, Date.now()).run();
+    await env.DB.prepare('INSERT OR IGNORE INTO checks (date, task_id, checked_at, checked_by) VALUES (?, ?, ?, ?)').bind(date, taskId, Date.now(), me.name).run();
   } else {
     await env.DB.prepare('DELETE FROM checks WHERE date = ? AND task_id = ?').bind(date, taskId).run();
   }
@@ -297,12 +349,14 @@ async function loadPendingRequest(env, id) {
 
 async function decideRequest(env, request, id) {
   await requireParent(env, request);
+  const me = await whoAmI(env, request);
+  await ensureOx(env);
   const { status } = await readJson(request);
   if (!['approved', 'rejected'].includes(status)) fail(400, 'bad_status', '잘못된 요청이에요.');
   const req = await loadPendingRequest(env, id);
   const now = Date.now();
   const stmts = [
-    env.DB.prepare("UPDATE requests SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'").bind(status, now, id),
+    env.DB.prepare("UPDATE requests SET status = ?, decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(status, now, me.name, id),
   ];
   if (status === 'approved') {
     const next = applyRequest(await loadPlan(env), req);
@@ -451,12 +505,10 @@ export async function onRequest({ request, env }) {
     if (method === 'GET' && path === 'state') return await getState(env, request);
     if (method === 'GET' && path === 'ox/answers') return await getAnswers(env, request);
     if (method === 'POST') {
-      if (path === 'parent/setup') return await roleSetup(env, request, 'parent');
-      if (path === 'parent/login') return await roleLogin(env, request, 'parent');
-      if (path === 'parent/logout') return await roleLogout(env, request, 'parent');
-      if (path === 'student/setup') return await roleSetup(env, request, 'student');
-      if (path === 'student/login') return await roleLogin(env, request, 'student');
-      if (path === 'student/logout') return await roleLogout(env, request, 'student');
+      if (path === 'account/signup') return await signup(env, request);
+      if (path === 'account/login') return await login(env, request);
+      if (path === 'account/logout') return await logout(env, request);
+      if (path === 'account/delete') return await deleteAccount(env, request);
       if (path === 'check') return await setCheck(env, request);
       if (path === 'requests') return await createRequest(env, request);
       if (path === 'ox') return await saveOx(env, request);

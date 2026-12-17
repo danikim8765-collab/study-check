@@ -36,19 +36,22 @@ function toast(msg, ms = 2600, action = null) {
 
 // ---------------- 상태 ----------------
 
-const TOKEN_KEY = 'studycheck.parentToken';
-const STUDENT_KEY = 'studycheck.studentToken'; // 학생 로그인 (책 정답 보기·자동 채점용)
+const TOKEN_KEY = 'studycheck.token'; // 로그인한 계정 (부모님 또는 학생)
+const ROLE_MAX = { parent: 2, student: 1 };
+// 예전에 쓰던 부모님·학생 토큰 (계정으로 바뀌면서 더 안 씀)
+try { localStorage.removeItem('studycheck.parentToken'); localStorage.removeItem('studycheck.studentToken'); } catch { /* 저장 불가 */ }
 const POLL_MS = Number(new URLSearchParams(location.search).get('poll')) || 10000;
 
 const state = {
   loaded: false,
   planDays: {},
   checks: {},
-  parentSetAt: null,
+  checkedBy: {},
+  accounts: [],                // [{ name, role, createdAt }]
+  me: null,                    // 로그인한 계정 { name, role }
   requests: [],
   isParent: false,
   isStudent: false,
-  studentSetAt: null,
   view: 'day',
   date: null,
   today: L.todayKST(),
@@ -69,12 +72,6 @@ function getToken() {
 function setToken(t) {
   try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch { /* 저장 불가 */ }
 }
-function getStudentToken() {
-  try { return localStorage.getItem(STUDENT_KEY) || ''; } catch { return ''; }
-}
-function setStudentToken(t) {
-  try { if (t) localStorage.setItem(STUDENT_KEY, t); else localStorage.removeItem(STUDENT_KEY); } catch { /* 저장 불가 */ }
-}
 
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -84,8 +81,6 @@ async function api(path, body) {
   const headers = {};
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
-  const st = getStudentToken();
-  if (st) headers['x-student-token'] = st;
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res;
   try {
@@ -117,7 +112,7 @@ async function loadAnswers(data) {
   answersLoading = true;
   try {
     const { answers } = await api('ox/answers');
-    if (!getStudentToken()) return; // 받는 사이에 로그아웃
+    if (!getToken()) return; // 받는 사이에 로그아웃
     ox.setAnswers(answers);
     answersVersion = v;
     render({ keepPlan: true });
@@ -143,18 +138,19 @@ function refresh() {
       const planChanged = !state.loaded || JSON.stringify(state.planDays) !== JSON.stringify(data.plan);
       const onlyChecks = state.loaded && !planChanged
         && JSON.stringify(state.requests) === JSON.stringify(data.requests)
-        && state.isParent === data.isParent && state.parentSetAt === data.parentSetAt;
+        && JSON.stringify(state.me) === JSON.stringify(data.me ?? null)
+        && JSON.stringify(state.accounts) === JSON.stringify(data.accounts || []);
       lastStateJson = j;
       state.planDays = data.plan || {};
       state.checks = data.checks || {};
-      state.parentSetAt = data.parentSetAt;
+      state.checkedBy = data.checkedBy || {};
       state.requests = data.requests || [];
+      state.accounts = data.accounts || [];
       ox.setRaw(data.ox);
-      if (state.isParent && !data.isParent && getToken()) setToken(''); // 세션이 끊김
-      state.isParent = data.isParent;
-      if (state.isStudent && !data.isStudent && getStudentToken()) setStudentToken('');
+      if (state.me && !data.me && getToken()) setToken(''); // 세션이 끊김 (계정이 지워졌거나 로그아웃)
+      state.me = data.me ?? null;
+      state.isParent = !!data.isParent;
       state.isStudent = !!data.isStudent;
-      state.studentSetAt = data.studentSetAt ?? null;
       if (!state.loaded) loadAnswers(data);
       state.loaded = true;
       render({ keepPlan: onlyChecks });
@@ -215,8 +211,9 @@ const ox = createOx({
   h, api, toast,
   isParent: () => state.isParent,
   isStudent: () => state.isStudent,
-  openStudentLogin: () => openLogin('student'),
-  studentLogout,
+  openStudentLogin: () => openLogin({ role: 'student' }),
+  studentLogout: logout,
+  myName: () => state.me?.name || '',
   today: () => state.today,
   rerender: () => render({ keepPlan: true }),
   refresh: () => { lastStateJson = ''; return refresh(); },
@@ -243,13 +240,9 @@ function defaultDate() {
 
 function renderHeader() {
   const b = $('roleBtn');
-  if (isParent()) {
-    b.textContent = '부모님 모드';
-    b.classList.add('parent');
-  } else {
-    b.textContent = '부모님 로그인';
-    b.classList.remove('parent');
-  }
+  b.textContent = state.me ? `${state.me.name}${isParent() ? ' · 부모님' : ''}` : '로그인';
+  b.classList.toggle('parent', isParent());
+  b.classList.toggle('me', !!state.me);
   $('planTabLabel').textContent = isParent() ? '승인·계획' : '계획';
 }
 
@@ -268,12 +261,13 @@ function renderTotal() {
   }
 }
 
-function checkTimeLabel(date, ts) {
+function checkTimeLabel(date, ts, by) {
   if (!ts) return '';
   const d = new Date(ts);
   const day = L.todayKST(d);
   const time = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
-  return day === date ? time : `${Number(day.slice(5, 7))}/${Number(day.slice(8))} ${time}`;
+  const when = day === date ? time : `${Number(day.slice(5, 7))}/${Number(day.slice(8))} ${time}`;
+  return by ? [h('span', { class: 'by' }, by), h('br'), when] : when;
 }
 
 function renderDay() {
@@ -338,7 +332,7 @@ function renderDay() {
         t.s ? h('span', { class: 'subj' }, t.s) : null,
         h('span', { class: 'text' }, t.t),
         ox.taskLine(t, date, { asText: parent })), // 부모님 화면은 카드 전체가 체크 버튼이라 글만
-      h('span', { class: 'time' }, done ? checkTimeLabel(date, dayChecks[t.id]) : ''),
+      h('span', { class: 'time' }, done ? checkTimeLabel(date, dayChecks[t.id], state.checkedBy[date]?.[t.id]) : ''),
     ];
     const cls = `task${done ? ' done' : ''}`;
     if (parent && !future) {
@@ -366,7 +360,7 @@ async function toggleCheck(date, id, on, btn) {
   // 먼저 화면에 반영하고 서버에 저장 (실패하면 되돌림)
   const day = (state.checks[date] ||= {});
   const prev = day[id];
-  if (on) day[id] = Date.now(); else delete day[id];
+  if (on) { day[id] = Date.now(); (state.checkedBy[date] ||= {})[id] = state.me?.name; } else delete day[id];
   render({ keepPlan: true });
   mutationSeq++;
   try {
@@ -493,7 +487,7 @@ function requestCard(req) {
   const title = req.kind === 'initial' ? '진도표 확정 요청' : '계획 수정 요청';
   const card = h('div', { class: `card req ${req.status}` },
     h('div', { class: 'req-head' }, h('h3', null, title), h('span', { class: `pill ${req.status}` }, STATUS[req.status] || req.status)),
-    h('div', { class: 'muted' }, `요청 ${fmtTime(req.createdAt)}${req.decidedAt ? ` · 처리 ${fmtTime(req.decidedAt)}` : ''}`),
+    h('div', { class: 'muted' }, `요청 ${fmtTime(req.createdAt)}${req.decidedAt ? ` · 처리 ${fmtTime(req.decidedAt)}` : ''}${req.decidedBy ? ` · ${req.decidedBy}` : ''}`),
     req.note ? h('div', { class: 'req-note' }, req.note) : null,
   );
 
@@ -822,106 +816,159 @@ function renderPlan() {
     done.forEach((r) => area.append(requestCard(r)));
   }
 
-  if (parent) {
-    area.append(h('div', { class: 'section-title' }, '부모님 계정'),
-      h('div', { class: 'card' },
-        h('p', { class: 'muted', style: 'margin-top:0' }, '이 폰에서는 로그인이 유지돼요. 학생이 이 폰을 쓰면 로그아웃해 주세요.'),
-        h('button', { class: 'btn block', type: 'button', onclick: logout }, '로그아웃')));
-  }
+  accountSection(area);
 }
 
-// ---------------- 로그인 (부모님 / 학생) ----------------
+// ---------------- 계정 ----------------
 
-let loginRole = 'parent';
-const LOGIN_TEXT = {
-  parent: {
-    setAt: () => state.parentSetAt,
-    setupTitle: '부모님 비밀번호 정하기', title: '부모님 로그인',
-    setupDesc: '처음 한 번만 정하면 돼요. 학생이 모르는 비밀번호로 6자 이상 정해 주세요. 이 비밀번호로만 체크와 승인을 할 수 있어요.',
-    desc: (t) => `비밀번호를 정한 때: ${t} (부모님이 정한 게 아니라면 학생에게 확인해 주세요)`,
-    done: '비밀번호를 정했어요. 이제 체크할 수 있어요.',
-  },
-  student: {
-    setAt: () => state.studentSetAt,
-    setupTitle: '학생 비밀번호 정하기', title: '학생 로그인',
-    setupDesc: '처음 한 번만 정하면 돼요. 6자 이상으로 정해 주세요. 로그인한 폰에서만 책 정답이 보이고, 내 답을 넣으면 자동으로 채점돼요.',
-    desc: (t) => `비밀번호를 정한 때: ${t}. 로그인하면 이 폰에서 책 정답을 쓸 수 있어요.`,
-    done: '학생 비밀번호를 정했어요. 이제 자동 채점을 쓸 수 있어요.',
-  },
-};
+const ROLE_LABEL = { parent: '부모님', student: '학생' };
+const slotsLeft = (role) => ROLE_MAX[role] - state.accounts.filter((a) => a.role === role).length;
 
-function openLogin(role = 'parent') {
-  loginRole = role;
-  const T = LOGIN_TEXT[role];
-  const setup = !T.setAt();
-  $('loginTitle').textContent = setup ? T.setupTitle : T.title;
-  $('loginDesc').textContent = setup ? T.setupDesc : T.desc(fmtTime(T.setAt()));
-  $('pw2Wrap').hidden = !setup;
-  $('pw2').required = setup;
-  $('pw1').autocomplete = setup ? 'new-password' : 'current-password';
-  $('loginSubmit').textContent = setup ? '비밀번호 정하기' : '로그인';
-  $('loginError').textContent = '';
-  $('pw1').value = $('pw2').value = '';
+function accountSection(area) {
+  const me = state.me;
+  const card = h('div', { class: 'card', id: 'accountCard' });
+  area.append(h('div', { class: 'section-title' }, '계정'), card);
+  if (!state.accounts.length) {
+    card.append(h('p', { class: 'muted', style: 'margin-top:0' }, '아직 계정이 없어요. 부모님 2명, 학생 1명이 각자 처음 한 번 계정을 만들어요.'));
+  }
+  for (const a of state.accounts) {
+    const mine = me && me.name === a.name;
+    const key = `del:${a.name}`;
+    const confirming = state.confirmKey === key;
+    card.append(h('div', { class: 'acct' },
+      h('span', { class: 'acct-main' },
+        h('span', { class: 'acct-name' }, a.name, mine ? ' (나)' : ''),
+        h('span', { class: 'acct-sub' }, `${ROLE_LABEL[a.role] || a.role} · 만든 때 ${fmtTime(a.createdAt)}`)),
+      mine ? h('button', { class: 'btn small', type: 'button', onclick: logout }, '로그아웃')
+        : isParent() ? h('button', {
+          class: 'btn small bad', type: 'button',
+          onclick: async () => {
+            if (state.confirmKey !== key) {
+              state.confirmKey = key;
+              renderPlan();
+              setTimeout(() => { if (state.confirmKey === key) { state.confirmKey = null; renderPlan(); } }, 5000);
+              return;
+            }
+            state.confirmKey = null;
+            try {
+              await api('account/delete', { name: a.name });
+              toast(`'${a.name}' 계정을 지웠어요.`);
+            } catch (e) { toast(e.message); }
+            lastStateJson = '';
+            refresh();
+          },
+        }, confirming ? '한 번 더 누르면 지워요' : '지우기') : null));
+  }
+  const hints = [];
+  if (isParent()) hints.push('비밀번호를 잊은 계정이나 모르는 계정은 지우고 다시 만들면 돼요.');
+  else if (me) hints.push('이 폰에서는 로그인이 유지돼요.');
+  if (state.accounts.some((a) => a.role === 'parent')) hints.push('부모님이 만들지 않은 부모님 계정이 있으면 지워 주세요.');
+  if (hints.length) card.append(h('p', { class: 'muted', style: 'margin-bottom:0' }, hints.join(' ')));
+  if (!me) card.append(h('button', { class: 'btn primary block', type: 'button', style: 'margin-top:12px', onclick: () => openLogin() }, '로그인'));
+}
+
+
+// ---------------- 로그인 (아이디 + 비밀번호, 계정 만들기) ----------------
+
+const login = { mode: 'login', role: null };
+
+/** opts.role: 이 역할 계정이 아직 없으면 계정 만들기로 바로 */
+function openLogin({ role = null, mode = null } = {}) {
+  const canSignup = slotsLeft('parent') > 0 || slotsLeft('student') > 0;
+  login.mode = mode || (!canSignup ? 'login' : !state.accounts.length || (role && slotsLeft(role) > 0) ? 'signup' : 'login');
+  login.role = role && slotsLeft(role) > 0 ? role : null;
+  $('loginName').value = $('pw1').value = $('pw2').value = '';
+  drawLogin();
   $('loginDialog').showModal();
-  setTimeout(() => $('pw1').focus(), 50);
+  setTimeout(() => (login.mode === 'signup' && !login.role ? null : $('loginName').focus()), 50);
+}
+
+function drawLogin() {
+  const signup = login.mode === 'signup';
+  if (signup && login.role && slotsLeft(login.role) <= 0) login.role = null;
+  $('loginTitle').textContent = signup ? '계정 만들기' : '로그인';
+  $('loginDesc').textContent = signup
+    ? '처음 한 번만 만들어요. 부모님 계정은 2개, 학생 계정은 1개까지예요. 아이디는 체크한 사람으로 보여요(예: 엄마).'
+    : '아이디와 비밀번호를 넣어 주세요.';
+  $('roleWrap').hidden = !signup;
+  for (const b of document.querySelectorAll('.role-opt')) {
+    const r = b.dataset.role;
+    const left = slotsLeft(r);
+    b.textContent = '';
+    b.append(ROLE_LABEL[r], h('small', null, left > 0 ? (r === 'parent' ? `체크·승인 · ${left}자리 남음` : '정답·자동 채점') : '이미 다 만들었어요'));
+    b.disabled = left <= 0;
+    b.classList.toggle('on', login.role === r);
+    b.setAttribute('aria-checked', login.role === r ? 'true' : 'false');
+  }
+  $('loginName').autocomplete = signup ? 'off' : 'username';
+  $('pw2Wrap').hidden = !signup;
+  $('pw2').required = signup;
+  $('pw1').autocomplete = signup ? 'new-password' : 'current-password';
+  $('loginSubmit').textContent = signup ? '계정 만들기' : '로그인';
+  $('loginError').textContent = '';
+  const canSignup = slotsLeft('parent') > 0 || slotsLeft('student') > 0;
+  $('loginSwitch').hidden = !signup && !canSignup;
+  $('loginSwitch').textContent = signup ? '이미 계정이 있으면 로그인 ›' : '처음이면 계정 만들기 ›';
 }
 
 async function submitLogin(e) {
   e.preventDefault();
-  const role = loginRole;
-  const T = LOGIN_TEXT[role];
-  const setup = !T.setAt();
+  const signup = login.mode === 'signup';
+  const name = $('loginName').value.replace(/\s+/g, '');
   const pw = $('pw1').value;
   const err = $('loginError');
   err.textContent = '';
+  if (signup && !login.role) { err.textContent = '부모님인지 학생인지 골라 주세요.'; return; }
+  if (!name) { err.textContent = '아이디를 적어 주세요.'; return; }
   if (pw.length < 6) { err.textContent = '비밀번호는 6자 이상이어야 해요.'; return; }
-  if (setup && pw !== $('pw2').value) { err.textContent = '두 비밀번호가 달라요.'; return; }
+  if (signup && pw !== $('pw2').value) { err.textContent = '두 비밀번호가 달라요.'; return; }
   $('loginSubmit').disabled = true;
   try {
-    const { token } = await api(`${role}/${setup ? 'setup' : 'login'}`, { password: pw });
-    (role === 'parent' ? setToken : setStudentToken)(token);
+    const r = signup
+      ? await api('account/signup', { name, role: login.role, password: pw })
+      : await api('account/login', { name, password: pw });
+    setToken(r.token);
     $('loginDialog').close();
-    toast(setup ? T.done : '로그인했어요.');
+    toast(signup ? `'${r.me.name}' 계정을 만들었어요.` : `${r.me.name}(으)로 로그인했어요.`);
+    answersVersion = null;
     lastStateJson = '';
     await refresh();
   } catch (ex) {
     console.error(ex);
     err.textContent = ex.message;
-    if (ex.code === 'already_set') { lastStateJson = ''; refresh(); }
+    if (ex.code === 'role_full' || ex.code === 'name_taken') { lastStateJson = ''; refresh().then(() => { if ($('loginDialog').open) { const m = err.textContent; drawLogin(); err.textContent = m; } }); }
   } finally {
     $('loginSubmit').disabled = false;
   }
 }
 
 async function logout() {
-  try { await api('parent/logout', {}); } catch { /* 연결이 안 돼도 이 폰에서는 로그아웃 */ }
+  try { await api('account/logout', {}); } catch { /* 연결이 안 돼도 이 폰에서는 로그아웃 */ }
   setToken('');
-  state.isParent = false;
-  render();
-  toast('로그아웃했어요.');
-  refresh();
-}
-
-async function studentLogout() {
-  try { await api('student/logout', {}); } catch { /* 이 폰에서는 로그아웃 */ }
-  setStudentToken('');
-  state.isStudent = false;
+  Object.assign(state, { me: null, isParent: false, isStudent: false });
   answersVersion = null;
   ox.setAnswers(null);
   lastStateJson = '';
-  render({ keepPlan: true });
-  toast('학생 로그아웃했어요.');
+  render();
+  toast('로그아웃했어요.');
   refresh();
 }
 
 // ---------------- 이벤트 ----------------
 
 $('roleBtn').addEventListener('click', async () => {
-  if (isParent()) { setView('plan'); return; }
-  await refresh(); // 비밀번호가 이미 정해졌는지 최신 상태로 확인
-  if (isParent()) return;
-  openLogin('parent');
+  if (state.me) { // 계정 칸으로
+    setView('plan');
+    setTimeout(() => $('accountCard')?.scrollIntoView({ block: 'center' }), 50);
+    return;
+  }
+  await refresh(); // 계정이 이미 있는지 최신 상태로 확인
+  if (!state.me) openLogin();
 });
+for (const b of document.querySelectorAll('.role-opt')) {
+  b.addEventListener('click', () => { login.role = b.dataset.role; drawLogin(); $('loginName').focus(); });
+}
+$('loginSwitch').addEventListener('click', () => { login.mode = login.mode === 'signup' ? 'login' : 'signup'; drawLogin(); });
 $('loginForm').addEventListener('submit', submitLogin);
 $('loginCancel').addEventListener('click', () => $('loginDialog').close());
 $('prevDay').addEventListener('click', () => { state.date = L.addDays(state.date, -1); render({ keepPlan: true }); });
