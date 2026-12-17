@@ -176,6 +176,10 @@ try {
 
   // 10. 학생 폰에 실시간 반영
   await kid.waitForFunction(() => document.querySelector('#totalAmount').textContent === '20,000원');
+  assert.equal(await kid.isVisible('#totalBox'), false);        // 할 일 화면에는 쌓인 금액이 안 보임
+  await kid.click('.tab[data-view=history]');
+  assert.equal(await kid.isVisible('#totalBox'), true);         // 기록 탭에서만
+  await kid.click('.tab[data-view=day]');
   await shot(kid, '05-kid-today');
   await kid.click('.tab[data-view=history]');
   const rows = await kid.locator('#historyList .hrow').allTextContents();

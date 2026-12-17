@@ -415,7 +415,6 @@ function renderTabs() {
     t.setAttribute('aria-selected', on ? 'true' : 'false');
   }
   for (const v of ['day', 'history', 'ox', 'plan']) $(`view-${v}`).hidden = v !== state.view;
-  $('totalBox').hidden = state.view === 'ox'; // 오답 기록은 용돈과 별개
   const n = pendingRequests().length;
   $('planBadge').hidden = n === 0;
   $('planBadge').textContent = String(n);

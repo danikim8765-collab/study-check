@@ -77,7 +77,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .role.parent { background: var(--primary); color: #fff; font-weight: 700; }
 
 .total {
-  margin: 4px 16px 12px; padding: 22px 22px 20px;
+  margin: 0 0 12px; padding: 22px 22px 20px;
   background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
 }
 @media (min-width: 592px) { .total { margin-left: auto; margin-right: auto; } }
