@@ -51,8 +51,8 @@ const booksJs = readFileSync(path.join(ROOT, 'public/books.js'), 'utf8')
 assert.ok(booksJs.includes("'a1'"), '테스트용 단원을 못 넣었어요');
 
 const browser = await chromium.launch();
-async function phone(viewport = { width: 390, height: 844 }) {
-  const ctx = await browser.newContext({ viewport, deviceScaleFactor: Number(process.env.DPR || 1), locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+async function phone(viewport = { width: 390, height: 844 }, colorScheme = 'light') {
+  const ctx = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: Number(process.env.DPR || 1), locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
   await ctx.route('**/books.js', (r) => r.fulfill({ contentType: 'text/javascript', body: booksJs }));
   const page = await ctx.newPage();
   await page.clock.setFixedTime(new Date(NOW));
@@ -755,6 +755,30 @@ try {
     await pad.context().close();
   }
   step('탭 기호(폰: 글자 앞), 아이패드: 왼쪽 사이드바·넓은 본문');
+
+  // 43. 다크 모드: 완전 검정 배경, 아이콘은 검은 바탕 + 흰 마크
+  const kidToken = await kid.evaluate(() => localStorage.getItem('studycheck.token'));
+  for (const [name, vp] of [['21-dark-phone', { width: 390, height: 844 }], ['22-dark-ipad', { width: 820, height: 1180 }]]) {
+    const dk = await phone(vp, 'dark');
+    await dk.evaluate((t) => localStorage.setItem('studycheck.token', t), kidToken);
+    await dk.reload();
+    await dk.waitForSelector('#loading', { state: 'hidden' });
+    const look = await dk.evaluate(() => ({
+      bg: getComputedStyle(document.body).backgroundColor,
+      touch: document.getElementById('touchIcon').getAttribute('href'),
+      manifest: document.getElementById('manifestLink').getAttribute('href'),
+      brand: document.querySelector('.side-brand img').currentSrc,
+    }));
+    assert.equal(look.bg, 'rgb(0, 0, 0)');
+    assert.equal(look.touch, 'icons/apple-touch-icon-dark.png');
+    assert.equal(look.manifest, 'manifest-dark.webmanifest');
+    if (vp.width >= 768) assert.match(look.brand, /icon-dark\.svg$/);
+    await shot(dk, name);
+    await dk.context().close();
+  }
+  const lightIcon = await kid.evaluate(() => document.getElementById('touchIcon').getAttribute('href'));
+  assert.equal(lightIcon, 'icons/apple-touch-icon.png');
+  step('다크 모드: 검정 배경, 홈 화면 아이콘은 검은 바탕 (라이트는 흰 바탕)');
 
   console.log('\nE2E 모두 통과');
 } finally {

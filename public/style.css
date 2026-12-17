@@ -17,17 +17,18 @@
   --bad-soft: #ffeeee;
   --shadow: 0 1px 2px rgba(0, 23, 51, .04);
   --radius: 20px;
+  --bar: #ffffff;              /* 아래 탭·사이드바 */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #17171c;
-    --card: #202027;
+    --bg: #000000;               /* 완전 검정 (애매한 회색 말고) */
+    --card: #1c1c1e;
     --text: #f2f4f6;
     --sub: #b0b8c1;
     --muted: #7e8894;
-    --line: #2f2f38;
-    --fill: #2c2c35;
+    --line: #2c2c2e;
+    --fill: #2c2c2e;
     --primary: #4593fc;
     --primary-soft: #1c2a42;
     --good: #2cc483;
@@ -37,6 +38,7 @@
     --bad: #f66570;
     --bad-soft: #3d2023;
     --shadow: none;
+    --bar: #000000;
     color-scheme: dark;
   }
 }
@@ -234,7 +236,7 @@ details.more summary { cursor: pointer; color: var(--primary); font-size: 14px; 
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
   display: flex; justify-content: center;
-  background: var(--card); border-top: 1px solid var(--line);
+  background: var(--bar); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
 .side-brand { display: none; }
@@ -577,7 +579,7 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
     display: flex; align-items: center; gap: 10px; padding: 0 8px 22px;
     font-size: 20px; font-weight: 800; letter-spacing: -0.03em; color: var(--text);
   }
-  .side-brand img { width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 0 0 1px var(--line); }
+  .side-brand img { display: block; width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 0 0 1px var(--line); }
   .tab {
     flex: none; max-width: none; justify-content: flex-start; gap: 12px;
     padding: 12px 12px; border-radius: 14px; font-size: 16px;

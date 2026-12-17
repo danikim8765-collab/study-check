@@ -4,12 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f2f4f6" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#17171c" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <title>공부 체크</title>
-  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
-  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml"><!-- 다크 모드면 SVG 안에서 검은 바탕으로 바뀜 -->
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="icons/favicon-32-dark.png" sizes="32x32" type="image/png" media="(prefers-color-scheme: dark)">
+  <link id="touchIcon" rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link id="manifestLink" rel="manifest" href="manifest.webmanifest">
+  <script>
+    // 홈 화면 아이콘: 다크 모드에서 '홈 화면에 추가'하면 검은 바탕 아이콘으로 (추가하는 순간의 모드로 정해짐)
+    (function () {
+      var dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)');
+      function apply() {
+        var d = dark && dark.matches;
+        document.getElementById('touchIcon').href = d ? 'icons/apple-touch-icon-dark.png' : 'icons/apple-touch-icon.png';
+        document.getElementById('manifestLink').href = d ? 'manifest-dark.webmanifest' : 'manifest.webmanifest';
+      }
+      apply();
+      if (dark && dark.addEventListener) dark.addEventListener('change', apply);
+    })();
+  </script>
   <meta name="apple-mobile-web-app-title" content="공부 체크">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -65,7 +79,7 @@
   </main>
 
   <nav class="tabs" role="tablist">
-    <div class="side-brand" aria-hidden="true"><img src="icons/icon.svg" alt="">공부 체크</div>
+    <div class="side-brand" aria-hidden="true"><picture><source srcset="icons/icon-dark.svg" media="(prefers-color-scheme: dark)"><img src="icons/icon.svg" alt=""></picture>공부 체크</div>
     <button class="tab" data-view="day" type="button"><svg class="tab-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><path d="M8 12.3l2.9 2.9 5.3-5.7"/></svg><span class="tab-label">할 일</span></button>
     <button class="tab" data-view="history" type="button"><svg class="tab-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 20v-7M12 20V5M18.5 20v-10"/></svg><span class="tab-label">기록</span></button>
     <button class="tab" data-view="ox" type="button"><svg class="tab-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h10a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-10z"/><path d="M6.5 3.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2M10 8.5h5M10 12h5"/></svg><span class="tab-label">오답</span></button>
