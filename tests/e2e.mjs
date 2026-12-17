@@ -780,6 +780,36 @@ try {
   assert.equal(lightIcon, 'icons/apple-touch-icon.png');
   step('다크 모드: 검정 배경, 홈 화면 아이콘은 검은 바탕 (라이트는 흰 바탕)');
 
+  // 44. 공부 달력: 계획 탭에서 날짜별 할 일 보기 → 할 일 화면으로
+  await kid.click('.tab[data-view=plan]');
+  await kid.waitForSelector('.cal[data-cal=plan]');
+  assert.match(await kid.textContent('.cal[data-cal=plan] .cal-title'), /2027년 1월/);
+  assert.match(await kid.getAttribute('.cal[data-cal=plan] .cal-cell[data-date="2027-01-06"]', 'class'), /today/);
+  assert.match(await kid.getAttribute('.cal[data-cal=plan] .cal-cell[data-date="2027-01-06"]', 'class'), /sel/);
+  assert.match(await kid.textContent('.cal[data-cal=plan] .cal-day'), /드릴제로1 Ch\.3/);      // 오늘 할 일
+  assert.ok(await kid.locator('.cal[data-cal=plan] .cal-cell[data-date="2027-01-04"] .cal-mark').count() === 1); // 다 한 날 ✓
+  assert.equal(await kid.locator('.cal[data-cal=plan] .cal-cell[data-date="2027-01-03"]').evaluate((e) => e.tagName), 'SPAN'); // 진도표 밖
+  await kid.click('.cal[data-cal=plan] .cal-cell[data-date="2027-01-05"]');
+  await kid.waitForSelector('.cal[data-cal=plan] .cal-cell[data-date="2027-01-05"].sel');
+  assert.match(await kid.textContent('.cal[data-cal=plan] .cal-day-head'), /1월 5일/);
+  const legend = await kid.locator('.cal[data-cal=plan] .cal-legend span').allTextContents();
+  assert.ok(legend.includes('수학'));
+  await kid.locator('.cal[data-cal=plan]').scrollIntoViewIfNeeded();
+  await shot(kid, '23-calendar');
+  await kid.click('.cal[data-cal=plan] .cal-go');
+  await kid.waitForSelector('#view-day:not([hidden])');
+  assert.match(await kid.textContent('#dayLabel'), /1월 5일/);
+  for (const [name, vp] of [['24-calendar-ipad', { width: 1180, height: 820 }]]) {
+    const pad = await phone(vp);
+    await pad.click('.tab[data-view=plan]');
+    await pad.waitForSelector('.cal[data-cal=plan]');
+    assert.match(await pad.textContent('.cal[data-cal=plan] .cal-cell[data-date="2027-01-06"] .cal-lines'), /수분감 대수/); // 넓으면 할 일 글자도
+    await pad.locator('.cal[data-cal=plan]').scrollIntoViewIfNeeded();
+    await shot(pad, name);
+    await pad.context().close();
+  }
+  step('공부 달력: 날짜별 할 일·다 한 날 표시, 누르면 할 일 화면으로, 아이패드는 칸에 할 일 글자');
+
   console.log('\nE2E 모두 통과');
 } finally {
   await browser.close();

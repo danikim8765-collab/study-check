@@ -473,6 +473,113 @@ function fullPlanDetails(days, label) {
   return det;
 }
 
+// ---------------- 공부 달력 (진도표를 달력으로) ----------------
+
+const calState = {};   // 달력마다 { month: 'YYYY-MM', sel: 'YYYY-MM-DD' }
+const SUBJ_COLORS = ['#3182f6', '#f04452', '#03b26c', '#f59f00', '#8b5cf6', '#00a6b4', '#ea6b9b', '#6b7684'];
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+function subjectColor(subj, order) {
+  const i = order.indexOf(subj);
+  return SUBJ_COLORS[(i < 0 ? 0 : i) % SUBJ_COLORS.length];
+}
+const monthOf = (d) => d.slice(0, 7);
+function addMonths(ym, n) {
+  const [y, m] = ym.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+const weekday = (d) => new Date(`${d}T00:00:00Z`).getUTCDay();
+
+/**
+ * 진도표 달력. days: { 'YYYY-MM-DD': [{ s, t }] }
+ * checks가 있으면 지난 날의 체크 결과도 표시. flat: 카드 안에 넣을 때 (바깥 카드 없이)
+ */
+function planCalendar(days, { key, checks = null, flat = false }) {
+  const dates = Object.keys(days).sort();
+  const first = dates[0];
+  const last = dates[dates.length - 1];
+  const st = (calState[key] ||= {});
+  const inPlan = (d) => d >= first && d <= last;
+  if (!st.sel || !inPlan(st.sel)) st.sel = inPlan(state.today) ? state.today : first;
+  if (!st.month || st.month < monthOf(first) || st.month > monthOf(last)) st.month = monthOf(st.sel);
+  const [y, m] = st.month.split('-').map(Number);
+  const nDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  // 과목 색: 진도표에 처음 나오는 순서대로
+  const subjects = [];
+  for (const d of dates) for (const t of days[d]) if (t.s && !subjects.includes(t.s)) subjects.push(t.s);
+
+  const rerender = () => renderPlan();
+  const box = h('div', { class: `cal${flat ? ' flat' : ' card'}`, 'data-cal': key });
+  box.append(h('div', { class: 'cal-head' },
+    h('button', { type: 'button', class: 'cal-nav', 'aria-label': '이전 달', disabled: st.month <= monthOf(first), onclick: () => { st.month = addMonths(st.month, -1); rerender(); } }, '‹'),
+    h('span', { class: 'cal-title' }, `${y}년 ${m}월`),
+    h('button', { type: 'button', class: 'cal-nav', 'aria-label': '다음 달', disabled: st.month >= monthOf(last), onclick: () => { st.month = addMonths(st.month, 1); rerender(); } }, '›')));
+  box.append(h('div', { class: 'cal-wd' }, WEEKDAYS.map((w, i) => h('span', { class: i === 0 ? 'sun' : i === 6 ? 'sat' : '' }, w))));
+
+  const grid = h('div', { class: 'cal-grid' });
+  const lead = weekday(`${st.month}-01`);
+  for (let i = 0; i < lead; i++) grid.append(h('span', { class: 'cal-cell blank' }));
+  for (let n = 1; n <= nDays; n++) {
+    const d = `${st.month}-${String(n).padStart(2, '0')}`;
+    const tasks = days[d] || [];
+    const wd = weekday(d);
+    const cls = ['cal-cell'];
+    if (!inPlan(d)) cls.push('out');
+    else if (!tasks.length) cls.push('rest');
+    if (d === state.today) cls.push('today');
+    if (d === st.sel) cls.push('sel');
+    if (wd === 0) cls.push('sun');
+    if (wd === 6) cls.push('sat');
+    let mark = null;
+    if (checks && tasks.length && d <= state.today) {
+      const r = L.dayResult(tasks, checks[d] || {});
+      if (r.done === r.total) { cls.push('full'); mark = h('span', { class: 'cal-mark', 'aria-label': '다 함' }, '✓'); }
+      else if (r.done) cls.push('part');
+    }
+    const daySubj = [...new Set(tasks.map((t) => t.s).filter(Boolean))];
+    const kids = [
+      h('span', { class: 'cal-num' }, n, mark),
+      tasks.length ? h('span', { class: 'cal-dots' }, daySubj.slice(0, 4).map((sj) => h('i', { style: `background:${subjectColor(sj, subjects)}` })),
+        daySubj.length === 0 ? h('i', { style: 'background:var(--muted)' }) : null) : null,
+      // 넓은 화면(아이패드)에서는 할 일 글자도
+      tasks.length ? h('span', { class: 'cal-lines' },
+        tasks.slice(0, 3).map((t) => h('span', { class: 'cal-line' }, t.s ? h('b', { style: `color:${subjectColor(t.s, subjects)}` }, t.s) : null, ` ${t.t}`)),
+        tasks.length > 3 ? h('span', { class: 'cal-more' }, `+${tasks.length - 3}`) : null) : null,
+    ];
+    const label = `${L.formatDate(d)} ${tasks.length ? `할 일 ${tasks.length}개` : inPlan(d) ? '휴식' : ''}`;
+    grid.append(inPlan(d)
+      ? h('button', { type: 'button', class: cls.join(' '), 'data-date': d, 'aria-label': label, 'aria-pressed': d === st.sel ? 'true' : 'false', onclick: () => { st.sel = d; rerender(); } }, kids)
+      : h('span', { class: cls.join(' '), 'data-date': d }, kids));
+  }
+  box.append(grid);
+
+  if (subjects.length) {
+    box.append(h('div', { class: 'cal-legend' }, subjects.slice(0, 10).map((sj) =>
+      h('span', null, h('i', { style: `background:${subjectColor(sj, subjects)}` }), sj))));
+  }
+
+  // 고른 날의 할 일
+  const sel = st.sel;
+  const tasks = days[sel] || [];
+  const dayChecks = checks ? checks[sel] || {} : {};
+  const panel = h('div', { class: 'cal-day' },
+    h('div', { class: 'cal-day-head' },
+      h('b', null, L.formatDate(sel)),
+      h('span', { class: 'muted' }, tasks.length ? `할 일 ${tasks.length}개` : '휴식')));
+  if (tasks.length) {
+    panel.append(h('ul', { class: 'cal-tasks' }, tasks.map((t) => h('li', { class: dayChecks[t.id] ? 'done' : '' },
+      h('i', { style: `background:${t.s ? subjectColor(t.s, subjects) : 'var(--muted)'}` }),
+      h('span', null, t.s ? h('b', null, t.s) : null, t.s ? ' ' : '', t.t),
+      checks && dayChecks[t.id] ? h('span', { class: 'cal-ok' }, '✓') : null))));
+  }
+  if (checks) {
+    panel.append(h('button', { type: 'button', class: 'btn small cal-go', onclick: () => { state.date = sel; setView('day'); window.scrollTo(0, 0); } }, '할 일 화면에서 보기 ›'));
+  }
+  box.append(panel);
+  return box;
+}
+
 const STATUS = { pending: '승인 대기', approved: '승인됨', rejected: '거절됨', cancelled: '취소됨' };
 
 function fmtTime(ts) {
@@ -496,7 +603,8 @@ function requestCard(req) {
     if (pending && hasPlan()) {
       card.append(h('div', { class: 'warn-box' }, '이미 확정된 진도표가 있어요. 승인하면 진도표 전체가 이 내용으로 바뀌어요.'));
     }
-    card.append(fullPlanDetails(days, '날짜별 내용 보기'));
+    if (pending) card.append(planCalendar(days, { key: `req:${req.id}`, flat: true }));
+    card.append(fullPlanDetails(days, '날짜별 목록으로 보기'));
   } else {
     const dates = Object.keys(days).sort();
     card.append(h('p', null, `바뀌는 날짜 ${dates.length}일`));
@@ -798,16 +906,17 @@ function renderPlan() {
       h('p', { class: 'muted' }, hasPlan() ? '학생이 계획을 바꾸고 싶으면 여기에 요청이 올라와요.' : '학생이 엑셀 진도표를 올리면 여기서 확정해 주세요.')));
   }
 
+  if (hasPlan()) {
+    area.append(h('div', { class: 'section-title' }, '공부 달력'),
+      planCalendar(state.planDays, { key: 'plan', checks: state.checks }),
+      h('div', { class: 'card cal-foot' }, h('p', { style: 'margin:0' }, `확정된 진도표 · ${planSummary(state.planDays)}`),
+        fullPlanDetails(state.planDays, '전체 목록으로 보기')));
+  }
+
   if (!parent) {
     area.append(h('div', { class: 'section-title' }, hasPlan() ? '계획 고치기' : '진도표'));
     if (hasPlan()) changeSection(area);
     else initialUploadSection(area);
-  }
-
-  if (hasPlan()) {
-    area.append(h('div', { class: 'section-title' }, '확정된 진도표'),
-      h('div', { class: 'card' }, h('p', { style: 'margin:0' }, planSummary(state.planDays)),
-        fullPlanDetails(state.planDays, '전체 진도표 보기')));
   }
 
   if (done.length) {
