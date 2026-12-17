@@ -767,12 +767,12 @@ try {
       bg: getComputedStyle(document.body).backgroundColor,
       touch: document.getElementById('touchIcon').getAttribute('href'),
       manifest: document.getElementById('manifestLink').getAttribute('href'),
-      brand: document.querySelector('.side-brand img').currentSrc,
+      logo: getComputedStyle(document.querySelector('.side-logo')).color,
     }));
     assert.equal(look.bg, 'rgb(0, 0, 0)');
     assert.equal(look.touch, 'icons/apple-touch-icon-dark.png');
     assert.equal(look.manifest, 'manifest-dark.webmanifest');
-    if (vp.width >= 768) assert.match(look.brand, /icon-dark\.svg$/);
+    if (vp.width >= 768) assert.equal(look.logo, 'rgb(242, 244, 246)'); // 사이드바 로고: 바탕 없이 흰 마크
     await shot(dk, name);
     await dk.context().close();
   }
