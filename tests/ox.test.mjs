@@ -26,9 +26,16 @@ const raw = {
   ],
 };
 
-test('기본 책: 수분감·뉴런·시냅스, 각각 대수·미적Ⅰ·확통', () => {
-  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스']);
-  for (const s of X.allSeries()) assert.deepEqual(s.subjects, ['algebra', 'calc1', 'stats']);
+test('기본 책: 수분감·뉴런·시냅스는 대수·미적Ⅰ·확통, 드릴 제로 1은 확통만', () => {
+  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '드릴 제로 1']);
+  for (const s of X.allSeries().slice(0, 3)) assert.deepEqual(s.subjects, ['algebra', 'calc1', 'stats']);
+  assert.deepEqual(X.seriesById('drillzero1').subjects, ['stats']);
+  assert.equal(X.bookLabel('drillzero1-stats'), '드릴 제로 1 확통');
+  assert.deepEqual(X.sectionsOf('drillzero1-stats'), ['문제']);
+  assert.equal(X.bookInfo('drillzero1-stats').units.length, 7);
+  assert.equal(X.bookInfo('drillzero1-algebra'), null);
+  // 기본 책 단원 id는 겹치면 안 된다
+  for (const s of SERIES) for (const list of Object.values(s.units)) assert.equal(new Set(list.map((u) => u.id)).size, list.length);
   assert.equal(X.bookLabel('synapse-calc1'), '시냅스 미적Ⅰ');
   assert.deepEqual(X.sectionsOf('neuron-stats'), ['STEP 1', 'STEP 2']);
   assert.equal(X.bookInfo('nope-algebra'), null);
@@ -41,6 +48,35 @@ test('할 일에서 책 알아보기', () => {
   assert.deepEqual(X.matchBook('수학', '수 분 감 확률'), { series: 'sbg', book: 'sbg-stats' });
   assert.deepEqual(X.matchBook('수학', '수분감 STEP 2'), { series: 'sbg', book: null }); // 과목 모름
   assert.equal(X.matchBook('수학', '쎈 B단계 대수'), null);                              // 아직 없는 책
+});
+
+test('드릴 제로: 권 번호, 할 일에서 단원 알아보기', () => {
+  const D = 'drillzero1-stats';
+  assert.deepEqual(X.matchBook('수학', '드릴제로1 Ch.3'), { series: 'drillzero1', book: D });
+  assert.deepEqual(X.matchBook('수학', '드릴 제로 1 3단원'), { series: 'drillzero1', book: D });
+  assert.deepEqual(X.matchBook('확통', '드릴제로 챕터 2'), { series: 'drillzero1', book: D }); // 권 번호 없이
+  X.setCustomSeries([{ id: 'c9', name: '마플 1', subjects: ['stats'], sections: ['A'], units: {} }]);
+  assert.equal(X.matchBook('수학', '마플12'), null);                                         // 숫자로 끝나는 이름: 12권은 1권이 아님
+  assert.deepEqual(X.matchBook('수학', '마플 1 p.3'), { series: 'c9', book: 'c9-stats' });
+  X.setCustomSeries([]);
+  assert.equal(X.matchUnit(D, '드릴제로1 Ch.3'), 'c3');
+  assert.equal(X.matchUnit(D, '드릴 제로 1 Chapter 4 풀기'), 'c4');
+  assert.equal(X.matchUnit(D, '드릴제로1 5단원'), 'c5');
+  assert.equal(X.matchUnit(D, '드릴제로1 2~3단원'), 'c2');                                    // 범위면 앞 번호
+  assert.equal(X.matchUnit(D, '드릴제로 확률의 계산'), 'c3');                                  // 단원 이름
+  assert.equal(X.matchUnit(D, '드릴제로 조건부 확률'), null);                                   // 이름이 다 맞아야
+  assert.equal(X.matchUnit(D, '드릴제로1 통계적 추정 복습'), 'c7');
+  assert.equal(X.matchUnit(D, '드릴제로1'), null);                                           // 단원 모름 → 책 첫 화면
+  assert.equal(X.matchUnit(D, '드릴제로1 Ch.9'), null);                                       // 없는 단원
+});
+
+test('책마다 채점 방식: 기본은 auto, 바꾼 것은 덮어쓰기', () => {
+  let idx = X.buildIndex({ modes: [['drillzero1-stats', 'ox']] });
+  assert.equal(X.bookMode(idx, 'drillzero1-stats'), 'ox');
+  assert.equal(X.bookMode(idx, 'sbg-algebra'), 'auto');
+  idx = X.buildIndex(X.applyChanges({ modes: [['drillzero1-stats', 'ox']] }, [{ t: 'mode', book: 'drillzero1-stats', mode: 'auto' }, { t: 'mode', book: 'sbg-stats', mode: 'ox' }]));
+  assert.equal(X.bookMode(idx, 'drillzero1-stats'), 'auto');
+  assert.equal(X.bookMode(idx, 'sbg-stats'), 'ox');
 });
 
 test('번호 깔기: 시작 번호부터 문제 수만큼', () => {
@@ -109,7 +145,7 @@ test('추가한 책: 과목·구분·단원, 할 일 연결', () => {
     { id: 'c2', name: '마플 확통', subjects: ['stats'], sections: ['문제'], units: { stats: [{ id: 'u1', name: '순열' }] } },
     { id: 'c3', name: '수분감 확통 N제', subjects: ['stats'], sections: ['문제'], units: {} },
   ]);
-  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '쎈', '마플 확통', '수분감 확통 N제']);
+  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '드릴 제로 1', '쎈', '마플 확통', '수분감 확통 N제']);
   assert.deepEqual(X.sectionsOf('c1-algebra'), ['A', 'B', 'C']);
   assert.equal(X.bookInfo('c1-stats'), null); // 고르지 않은 과목
   assert.deepEqual(X.matchBook('수학', '쎈 대수 B단계 p.30'), { series: 'c1', book: 'c1-algebra' });

@@ -25,8 +25,8 @@ execFileSync(wrangler, ['d1', 'execute', 'study-check', '--local', '--persist-to
 // 테스트용 정답: 수분감 대수 '삼각함수'(a2) STEP 1·2
 const ansDir = mkdtempSync(path.join(os.tmpdir(), 'studycheck-ans-'));
 const ansFile = path.join(ansDir, 'sbg-algebra.json');
-const importAnswers = (step1) => {
-  writeFileSync(ansFile, JSON.stringify({ book: 'sbg-algebra', units: { a2: { 1: { start: 1, answers: step1 }, 2: { start: 1, answers: '② 100 ④' } } } }));
+const importAnswers = (step1, data = null) => {
+  writeFileSync(ansFile, JSON.stringify(data || { book: 'sbg-algebra', units: { a2: { 1: { start: 1, answers: step1 }, 2: { start: 1, answers: '② 100 ④' } } } }));
   execFileSync(process.execPath, [path.join(ROOT, 'tools/answers.mjs'), '--apply', 'local', '--persist-to', persist, ansFile], { cwd: ROOT, env: wenv, stdio: 'ignore' });
 };
 importAnswers('③ 12 ① 7 ⑤');
@@ -304,24 +304,30 @@ try {
   await mom.waitForFunction(() => !document.querySelector('.req.pending'));
   const checksBefore = await kid.evaluate(() => fetch('api/state').then((r) => r.json()).then((s) => JSON.stringify(s.checks)));
 
-  // 19. 학생: 할 일의 수분감 항목에서 바로 O/X 기록으로
+  // 19. 학생: 할 일의 수분감 항목에서 바로 그 단원 기록 화면으로 (할 일에 단원 이름이 있음)
   await kid.click('.tab[data-view=day]');
   await kid.click('#goToday');
   await kid.waitForSelector('.ox-taskbtn');
   assert.equal(await kid.locator('.ox-taskbtn').count(), 1); // 수분감 항목에만
   assert.match(await kid.textContent('.ox-taskline'), /기록한 문제 없음/);
+  assert.equal(await kid.textContent('.ox-taskbtn'), 'O/X 기록 ›'); // 이 단원은 정답이 없음
   await shot(kid, '09-kid-task-ox');
   await kid.click('.ox-taskbtn');
-  await kid.waitForSelector('.ox-home');
+  await kid.waitForSelector('.ox-unit');
+  assert.equal(await kid.textContent('.ox-h1'), '지수와 로그');
   assert.equal(await kid.isVisible('#totalBox'), false); // 용돈 카드는 안 보임
   assert.match(await kid.textContent('.ox-banner'), /1월 6일 \(수\) 할 일에서 왔어요/);
+  assert.match(await kid.textContent('.ox-date'), /1월 6일/);
+  await kid.click('.ox-back');                            // 뒤로 → 그 책 첫 화면
+  await kid.waitForSelector('.ox-home');
   assert.match(await kid.textContent('.ox-chip.on'), /수분감/);
   assert.match(await kid.textContent('.ox-seg .on'), /대수/);
-  assert.deepEqual(await kid.locator('.ox-chip:not(.add)').allTextContents(), ['수분감', '뉴런', '시냅스']);
+  assert.deepEqual(await kid.locator('.ox-chip:not(.add)').allTextContents(), ['수분감', '뉴런', '시냅스', '드릴 제로 1']);
+  assert.match(await kid.textContent('.ox-banner'), /할 일에서 왔어요/);
   await kid.click('.ox-row:has-text("지수와 로그")');
   await kid.waitForSelector('.ox-unit');
   assert.match(await kid.textContent('.ox-date'), /1월 6일/);
-  step('학생: 할 일의 수분감 항목 → 단원 기록 화면');
+  step('학생: 할 일의 수분감 항목 → 그 단원 기록 화면 바로');
 
   // 20. STEP 1 문제 수 → 번호 칸 → ✕ △ 찍고, 10번까지 빈칸 ○
   await kid.fill('.ox-card:has-text("STEP 1") .ox-count input', '12');
@@ -601,6 +607,69 @@ try {
   await kid.click('#loginSubmit');
   await kid.waitForSelector('.ox-pad');
   step('학생: 로그아웃하면 정답이 사라지고, 다시 로그인 (부모님 쪽 잠김과 따로)');
+
+  // 40. 책마다 채점 방식: ○✕만 찍기로 바꾸면 입력판 없이 표시만, 부모님은 보기만
+  await kid.click('.ox-back');
+  await kid.waitForSelector('.ox-mode');
+  assert.match(await kid.textContent('.ox-mode .ox-seg .on'), /내 답 넣어 채점/);
+  await kid.click('.ox-mode button:has-text("○✕만 찍기")');
+  await kid.waitForSelector('.ox-mode .ox-seg .on:has-text("○✕만 찍기")');
+  await kid.locator('.ox-mode').scrollIntoViewIfNeeded();
+  await shot(kid, '17-kid-mode');
+  await kid.click('.ox-row:has-text("삼각함수")');
+  await kid.waitForSelector('.ox-brushbar');
+  assert.equal(await kid.locator('.ox-pad, .ox-seg.dock, .ox-keyhint').count(), 0);
+  assert.equal(await kid.textContent('.ox-step[data-step="1"] .ox-cell[data-num="3"] .ox-mine'), '②'); // 전에 넣은 내 답은 그대로
+  await mom.click('.ox-back');
+  await mom.waitForSelector('.ox-mode-ro:has-text("○✕만 찍기")', { timeout: 5000 });
+  assert.equal(await mom.locator('.ox-mode button').count(), 0);
+  const momMode = await mom.evaluate(() => fetch('api/ox', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${localStorage.getItem('studycheck.parentToken')}` },
+    body: JSON.stringify({ changes: [{ t: 'mode', book: 'sbg-algebra', mode: 'auto' }] }),
+  }).then((r) => r.status));
+  assert.equal(momMode, 403);
+  const badMode = await kid.evaluate(() => fetch('api/ox', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ changes: [{ t: 'mode', book: 'sbg-algebra', mode: 'photo' }] }),
+  }).then((r) => r.status));
+  assert.equal(badMode, 400);
+  await kid.click('.ox-back');
+  await kid.click('.ox-mode button:has-text("내 답 넣어 채점")');
+  await kid.click('.ox-row:has-text("삼각함수")');
+  await kid.waitForSelector('.ox-pad');
+  step('책마다 채점 방식: ○✕만 찍기 ↔ 내 답 넣어 채점 (부모님은 보기만)');
+
+  // 41. 드릴 제로 1: 할 일 'Ch.3' → 그 단원 채점 화면 바로
+  importAnswers(null, { book: 'drillzero1-stats', units: { c3: { 1: { start: 1, answers: '① 2 ③' } } } });
+  await kid.click('.tab[data-view=plan]');
+  await kid.click('text=날짜 골라서 고치기');
+  await kid.fill('#planArea input[type=date]', '2027-01-06');
+  await kid.dispatchEvent('#planArea input[type=date]', 'change');
+  await kid.waitForSelector('text=1월 6일 (수) 할 일');
+  await kid.click('text=+ 항목 추가');
+  await kid.fill('.edit-row >> nth=-1 >> input >> nth=0', '수학');
+  await kid.fill('.edit-row >> nth=-1 >> input >> nth=1', '드릴제로1 Ch.3');
+  await kid.click('text=이 날짜 변경 담기');
+  await kid.click('text=승인 요청 보내기');
+  await mom.click('.tab[data-view=plan]');
+  await mom.waitForSelector('.req.pending');
+  await mom.click('.req.pending button.good');
+  await mom.click('text=한 번 더 누르면 승인');
+  await mom.waitForFunction(() => !document.querySelector('.req.pending'));
+  await kid.click('.tab[data-view=day]');
+  await kid.click('#goToday');
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-taskbtn').length === 2);
+  const dz = '.task:has-text("드릴제로1") .ox-taskbtn';
+  await kid.waitForFunction(() => [...document.querySelectorAll('.task')].find((t) => t.textContent.includes('드릴제로1'))?.querySelector('.ox-taskbtn')?.textContent === '채점하기 ›', null, { timeout: 5000 });
+  await shot(kid, '18-kid-task-grade');
+  await kid.click(dz);
+  await kid.waitForSelector('.ox-pad');
+  assert.equal(await kid.textContent('.ox-h1'), 'Ch.3 확률의 계산');
+  assert.equal(await kid.locator('.ox-cell').count(), 3);          // 정답 넣을 때 문제 수도 같이 들어감
+  await kid.click('.ox-key[aria-label="1번"]');                    // 1번 ① 맞음
+  await kid.waitForSelector('.ox-save.ok');
+  assert.match(await kid.getAttribute('.ox-cell[data-num="1"]', 'class'), /r-O/);
+  step('드릴 제로 1: 할 일 "Ch.3"에서 채점하기 → 그 단원 채점 화면 바로');
 
   console.log('\nE2E 모두 통과');
 } finally {

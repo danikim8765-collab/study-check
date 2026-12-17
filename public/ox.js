@@ -8,6 +8,7 @@
 //   marks: [[book, unit, step, num, round, res, date, at, ans?], ...]  round 0 = 처음 푼 결과, 1부터 = 다시 본 결과
 //          ans = 내가 쓴 답 (정답 자동 채점으로 기록했을 때. 학생 로그인한 폰에만 온다)
 //   keyed: [[book, unit, step, n], ...]                            정답이 들어 있는 구분과 정답 수
+//   modes: [[book, mode], ...]                                     책마다 채점 방식 ('auto' 내 답 넣어 채점 | 'ox' ○✕만). 없으면 'auto'
 // 정답(학생 로그인한 폰에만): [[book, unit, step, num, kind, answer], ...]  kind 'c' 객관식(1~5) | 'n' 단답형
 // step: 구분 순서 (1부터. 수분감은 1 = STEP 1, 2 = STEP 2)
 // res: 'O' 맞음, 'T' 헷갈림(△), 'X' 틀림
@@ -15,6 +16,7 @@
 import { SERIES, SUBJECTS, DEFAULT_SECTIONS, MAX_SECTIONS } from './books.js';
 
 export const RESULTS = ['O', 'T', 'X'];
+export const MODES = ['auto', 'ox'];
 export const MARK = { O: '○', T: '△', X: '✕' };
 export const MARK_NAME = { O: '맞음', T: '헷갈림', X: '틀림' };
 export const MAX_COUNT = 300;
@@ -64,6 +66,14 @@ export const unitOf = (book, unit) => (bookInfo(book)?.units || []).find((u) => 
 
 const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
 
+/** 글 s 안에서 낱말 w의 위치 (-1 = 없음). 숫자로 끝나는 낱말은 바로 뒤에 숫자가 오면 안 맞는다 ('드릴제로1' ≠ '드릴제로12') */
+function findWord(s, w) {
+  if (!w) return -1;
+  if (!/\d$/.test(w)) return s.indexOf(w);
+  for (let i = s.indexOf(w); i >= 0; i = s.indexOf(w, i + 1)) if (!/\d/.test(s[i + w.length] || '')) return i;
+  return -1;
+}
+
 /**
  * 진도표 할 일 글에서 책 찾기.
  * 아무 책도 아니면 null, 책(시리즈)만 알면 { series, book: null }, 과목까지 알면 { series, book }.
@@ -73,14 +83,36 @@ export function matchBook(...texts) {
   const s = norm(texts.filter(Boolean).join(' '));
   const cands = allSeries()
     .flatMap((ser) => ser.match.map((w) => ({ ser, w: norm(w) })))
-    .filter((c) => c.w && s.includes(c.w))
+    .map((c) => ({ ...c, at: findWord(s, c.w) }))
+    .filter((c) => c.at >= 0)
     .sort((a, b) => b.w.length - a.w.length);
   if (!cands.length) return null;
-  const ser = cands[0].ser;
-  const rest = s.replace(cands[0].w, '');
+  const { ser, w, at } = cands[0];
+  const rest = s.slice(0, at) + s.slice(at + w.length);
   if (ser.subjects.length === 1) return { series: ser.id, book: bookId(ser.id, ser.subjects[0]) };
   const sub = SUBJECTS.find((x) => ser.subjects.includes(x.id) && x.match.some((w) => rest.includes(norm(w))));
   return { series: ser.id, book: sub ? bookId(ser.id, sub.id) : null };
+}
+
+/**
+ * 할 일 글에서 그 책의 단원 찾기 (없으면 null).
+ * 단원 이름이 들어 있거나 ('확률의 계산'), 번호로 적었으면 ('Ch.3', 'Chapter 3', '챕터 3', '3단원', '3장') 그 단원.
+ * 번호는 목차 순서다. '2~3단원'처럼 범위면 앞 번호.
+ */
+export function matchUnit(book, ...texts) {
+  const units = bookInfo(book)?.units || [];
+  if (!units.length) return null;
+  const raw = texts.filter(Boolean).join(' ');
+  const s = norm(raw);
+  const named = units
+    .map((u) => ({ u, w: norm(u.name.replace(/^\s*(chapter|ch)\s*\.?\s*\d+\s*[.:)]?\s*/i, '')) }))
+    .filter((c) => c.w.length >= 2 && s.includes(c.w))
+    .sort((a, b) => b.w.length - a.w.length);
+  if (named.length) return named[0].u.id;
+  const m = raw.match(/(?:chapter|ch|챕터)\s*\.?\s*(\d{1,2})(?!\d)/i)
+    || raw.match(/(?<!\d)(\d{1,2})\s*(?:[~\-–]\s*\d{1,2}\s*)?(?:단원|챕터|장)/);
+  const n = m ? Number(m[1]) : 0;
+  return n >= 1 && n <= units.length ? units[n - 1].id : null;
 }
 
 // ---------- 기록 ----------
@@ -89,8 +121,11 @@ export function matchBook(...texts) {
 export function applyChanges(raw, changes = []) {
   const steps = new Map((raw.steps || []).map((r) => [`${r[0]}/${r[1]}/${r[2]}`, r]));
   const marks = new Map((raw.marks || []).map((r) => [`${pkey(r[0], r[1], r[2], r[3])}/${r[4]}`, r]));
+  const modes = new Map(raw.modes || []);
   for (const c of changes) {
-    if (c.t === 'step') {
+    if (c.t === 'mode') {
+      modes.set(c.book, c.mode);
+    } else if (c.t === 'step') {
       steps.set(`${c.book}/${c.unit}/${c.step}`, [c.book, c.unit, c.step, c.count, c.start]);
     } else if (c.t === 'mark') {
       const base = pkey(c.book, c.unit, c.step, c.num);
@@ -104,7 +139,7 @@ export function applyChanges(raw, changes = []) {
       }
     }
   }
-  return { ...raw, steps: [...steps.values()], marks: [...marks.values()] };
+  return { ...raw, steps: [...steps.values()], marks: [...marks.values()], modes: [...modes] };
 }
 
 const ukey = (b, u) => `${b}/${u}`;
@@ -124,8 +159,11 @@ export function buildIndex(raw = {}) {
     probs.get(k).tries.push({ round, res, date, at, ans: ans ?? null });
   }
   for (const p of probs.values()) p.tries.sort((a, b) => a.round - b.round);
-  return { steps, probs };
+  return { steps, probs, modes: new Map(raw.modes || []) };
 }
+
+/** 책의 채점 방식: 'auto' 정답이 있으면 내 답을 넣어 채점 | 'ox' ○✕만 찍기 */
+export const bookMode = (idx, b) => (idx.modes?.get(b) === 'ox' ? 'ox' : 'auto');
 
 export function stepInfo(idx, b, u, s) {
   return (idx.steps.get(ukey(b, u)) || {})[s] || { count: 0, start: 1 };

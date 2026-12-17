@@ -93,6 +93,13 @@ CREATE TABLE IF NOT EXISTS ox_answers (
   PRIMARY KEY (book, unit, step, num)
 );
 
+-- 책마다 채점 방식 (없으면 auto)
+CREATE TABLE IF NOT EXISTS ox_modes (
+  book TEXT PRIMARY KEY,
+  mode TEXT NOT NULL,            -- auto 정답이 있으면 내 답 넣어 채점 | ox ○✕만 찍기
+  updated_at INTEGER NOT NULL
+);
+
 -- 학생 비밀번호 (한 번만 만들 수 있음. 책 정답 보기용)
 CREATE TABLE IF NOT EXISTS student (
   id INTEGER PRIMARY KEY CHECK (id = 1),

@@ -9,7 +9,7 @@
 // 로그인:   POST /api/parent/setup (한 번만), POST /api/parent/login
 
 import { todayKST, applyRequest, newId } from '../../public/logic.js';
-import { BOOK_ID_RE, RESULTS, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer } from '../../public/ox.js';
+import { BOOK_ID_RE, RESULTS, MODES, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer } from '../../public/ox.js';
 
 const MAX_BODY = 400_000;
 const FAIL_LIMIT_PER_IP = 10;   // 한 시간에 IP당 비밀번호 틀림 허용 횟수
@@ -133,6 +133,7 @@ const OX_SCHEMA = [
     sections TEXT NOT NULL, units TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ox_answers (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
     num INTEGER NOT NULL, kind TEXT NOT NULL, answer TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (book, unit, step, num))`,
+  `CREATE TABLE IF NOT EXISTS ox_modes (book TEXT PRIMARY KEY, mode TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS student (id INTEGER PRIMARY KEY CHECK (id = 1), salt TEXT NOT NULL, hash TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS student_sessions (token_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
 ];
@@ -154,7 +155,7 @@ function ensureOx(env) {
 async function getState(env, request) {
   await ensureOx(env);
   const student = await isStudent(env, request);
-  const [planRow, checkRows, parentRow, reqRows, parent, oxSteps, oxMarks, oxBooks, studentRow, keyed] = await Promise.all([
+  const [planRow, checkRows, parentRow, reqRows, parent, oxSteps, oxMarks, oxBooks, studentRow, keyed, oxModes] = await Promise.all([
     env.DB.prepare('SELECT days, updated_at FROM plan WHERE id = 1').first(),
     env.DB.prepare('SELECT date, task_id, checked_at FROM checks').all(),
     env.DB.prepare('SELECT created_at FROM parent WHERE id = 1').first(),
@@ -167,6 +168,7 @@ async function getState(env, request) {
     env.DB.prepare('SELECT created_at FROM student WHERE id = 1').first(),
     // 정답이 들어 있는 구분 목록과 마지막으로 바뀐 때 (정답 자체는 아님)
     env.DB.prepare('SELECT book, unit, step, COUNT(*) AS n, MAX(updated_at) AS v FROM ox_answers GROUP BY book, unit, step').raw(),
+    env.DB.prepare('SELECT book, mode FROM ox_modes').raw(),
   ]);
   const checks = {};
   for (const r of checkRows.results) (checks[r.date] ||= {})[r.task_id] = r.checked_at;
@@ -180,7 +182,7 @@ async function getState(env, request) {
       createdAt: r.created_at, decidedAt: r.decided_at,
     })),
     ox: {
-      books: oxBooks, steps: oxSteps, marks: oxMarks,
+      books: oxBooks, steps: oxSteps, marks: oxMarks, modes: oxModes,
       keyed: keyed.map(([b, u, s, n]) => [b, u, s, n]),
       answersVersion: keyed.reduce((m, r) => Math.max(m, r[4] || 0), 0),
     },
@@ -361,6 +363,7 @@ async function saveBook(env, request) {
       env.DB.prepare('DELETE FROM ox_books WHERE id = ?').bind(id),
       env.DB.prepare('DELETE FROM ox_marks WHERE book LIKE ?').bind(like),
       env.DB.prepare('DELETE FROM ox_steps WHERE book LIKE ?').bind(like),
+      env.DB.prepare('DELETE FROM ox_modes WHERE book LIKE ?').bind(like),
     ]);
     return json({ ok: true });
   }
@@ -394,6 +397,15 @@ async function saveOx(env, request) {
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   const stmts = [];
   for (const c of changes) {
+    if (c && c.t === 'mode') {
+      // 책 채점 방식: 'auto' 내 답 넣어 채점 | 'ox' ○✕만 찍기
+      if (typeof c.book !== 'string' || !BOOK_ID_RE.test(c.book) || !MODES.includes(c.mode)) fail(400, 'bad_ox', '잘못된 요청이에요.');
+      stmts.push(env.DB.prepare(
+        `INSERT INTO ox_modes (book, mode, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(book) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at`,
+      ).bind(c.book, c.mode, now));
+      continue;
+    }
     const ok = c && typeof c.book === 'string' && BOOK_ID_RE.test(c.book) && typeof c.unit === 'string' && ID_RE.test(c.unit)
       && Number.isInteger(c.step) && c.step >= 1 && c.step <= MAX_SECTIONS;
     if (!ok) fail(400, 'bad_ox', '잘못된 요청이에요.');

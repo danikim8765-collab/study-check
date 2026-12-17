@@ -23,7 +23,7 @@ const SECTION_PRESETS = [
  */
 export function createOx(ctx) {
   const { h } = ctx;
-  let raw = { books: [], steps: [], marks: [], keyed: [] };
+  let raw = { books: [], steps: [], marks: [], keyed: [], modes: [] };
   let answers = null;          // 책 정답 (학생 로그인했을 때만) Map
   let keyed = new Map();       // 정답이 들어 있는 구분 'book/unit/step' → 정답 수
   let queue = loadQueue();
@@ -62,7 +62,7 @@ export function createOx(ctx) {
   function rebuild() { idx = X.buildIndex(X.applyChanges(raw, queue)); }
 
   function setRaw(ox) {
-    raw = { books: [], steps: [], marks: [], keyed: [], ...(ox || {}) };
+    raw = { books: [], steps: [], marks: [], keyed: [], modes: [], ...(ox || {}) };
     keyed = X.keyedSet(raw.keyed);
     X.setCustomSeries(raw.books);
     if (!X.seriesById(ui.series)) ui.series = X.allSeries()[0].id; // 지워진 책
@@ -231,6 +231,7 @@ export function createOx(ctx) {
         st.total ? h('div', { class: 'ox-progress' },
           h('div', { class: 'ox-bar' }, h('i', { style: `width:${Math.min(100, Math.round((st.solved * 100) / st.total))}%` })),
           h('span', null, `${st.total}문제 중 ${st.solved}문제 기록`)) : null),
+      modeCard(book),
       h('section', { class: 'ox-card flush' },
         listRow({ title: '다시 볼 문제', sub: `${ser.name}에서 ✕·△로 남은 문제`, right: review ? `${review}문제` : '없음', onclick: () => go('review', { filter: ser.id }) }),
         listRow({ title: '날짜별 기록', sub: '언제 몇 문제 풀었는지', onclick: () => go('days', { filter: ser.id }) })),
@@ -275,6 +276,22 @@ export function createOx(ctx) {
     return out;
   }
 
+  /** 정답이 들어 있는 책이면 채점 방식 고르기 (책마다 따로) */
+  function modeCard(book) {
+    if (!bookKeyed(book)) return null;
+    const mode = X.bookMode(idx, book);
+    if (readOnly()) {
+      return h('p', { class: 'ox-note ox-mode-ro' }, `채점 방식: ${mode === 'auto' ? '학생이 답을 넣으면 자동 채점' : '○✕만 찍기'}`);
+    }
+    return h('section', { class: 'ox-card ox-mode' },
+      h('div', { class: 'ox-label' }, '채점 방식'),
+      seg([{ id: 'auto', label: '내 답 넣어 채점' }, { id: 'ox', label: '○✕만 찍기' }], mode,
+        (id) => { if (id !== mode) change([{ t: 'mode', book, mode: id }]); }),
+      h('p', { class: 'ox-hint' }, mode === 'auto'
+        ? '이 책은 정답이 들어 있어요. 번호를 누르고 내 답을 넣으면 바로 채점돼요.'
+        : '정답 없이 맞았는지 틀렸는지만 찍어요. 언제든 바꿀 수 있어요.'));
+  }
+
   // ---------- 단원: 번호 칸에 찍기 ----------
 
   function tapCell(b, u, s, n) {
@@ -295,8 +312,11 @@ export function createOx(ctx) {
 
   const isKeyed = (b, u, s) => keyed.has(`${b}/${u}/${s}`);
   const unitKeyed = (b, u) => X.stepNos(b).some((s) => isKeyed(b, u, s));
-  /** 이 단원에서 내 답 넣기를 쓸 수 있나 (학생 로그인 + 정답을 받아 둠) */
-  const canAnswer = (b, u) => !readOnly() && ctx.isStudent() && !!answers && unitKeyed(b, u);
+  const bookKeyed = (b) => [...keyed.keys()].some((k) => k.startsWith(`${b}/`));
+  /** 이 단원에서 정답 자동 채점을 쓰나 (책 채점 방식이 '내 답 넣어 채점' + 정답이 있음) */
+  const autoGrade = (b, u) => X.bookMode(idx, b) === 'auto' && unitKeyed(b, u);
+  /** 이 단원에서 내 답 넣기를 쓸 수 있나 (자동 채점 + 학생 로그인 + 정답을 받아 둠) */
+  const canAnswer = (b, u) => !readOnly() && ctx.isStudent() && !!answers && autoGrade(b, u);
   const ansMode = (b, u) => canAnswer(b, u) && ui.mode === 'ans';
 
   function selectCell(s, n) {
@@ -513,7 +533,7 @@ export function createOx(ctx) {
         }),
         h('b', null, L.formatDate(recDate()))));
     }
-    if (!ro && unitKeyed(b, u) && !ctx.isStudent()) {
+    if (!ro && autoGrade(b, u) && !ctx.isStudent()) {
       out.push(h('section', { class: 'ox-card ox-keyhint' },
         h('b', null, '이 단원은 정답이 들어 있어요'),
         h('p', null, '학생 로그인하면 내 답을 넣어서 자동으로 채점할 수 있어요.'),
@@ -897,15 +917,17 @@ export function createOx(ctx) {
       : ['이날 기록한 문제 없음'];
     const info = h('span', { class: 'ox-taskinfo' }, text);
     if (asText || readOnly() || date > ctx.today()) return h('span', { class: 'ox-taskline' }, info);
+    // 할 일에 단원까지 적혀 있으면 ('Ch.3', '확률의 계산') 그 단원 화면으로 바로
+    const unit = m.book ? X.matchUnit(m.book, task.t, task.s) : null;
     return h('span', { class: 'ox-taskline' }, info,
       h('button', {
         class: 'ox-taskbtn', type: 'button',
         onclick: () => {
           if (m.book) ui.subjects[m.series] = X.parseBook(m.book).subject;
-          Object.assign(ui, { screen: 'home', unit: null, from: date, date, series: m.series, draft: null });
+          Object.assign(ui, { screen: unit ? 'unit' : 'home', unit, from: date, date, series: m.series, draft: null, sel: null, last: null, buf: '', mode: 'ans' });
           ctx.openTab();
         },
-      }, 'O/X 기록 ›'));
+      }, unit && autoGrade(m.book, unit) ? '채점하기 ›' : 'O/X 기록 ›'));
   }
 
   function leaveFrom() { ui.from = null; ui.date = null; }
