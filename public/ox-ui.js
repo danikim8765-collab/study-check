@@ -409,7 +409,7 @@ export function createOx(ctx) {
     const last = ui.last;
     const lastEl = last ? h('span', { class: `ox-pad-last r-${last.res}` },
       `${last.num}번 `, markEl(last.res, 'sm'),
-      last.res === 'X' ? ` 내 답 ${X.showAnswer(last.key.kind, last.given)} · 정답 ${X.showAnswer(last.key.kind, last.key.answer)}` : '') : null;
+      last.res === 'X' ? ` 내 답 ${X.showAnswer(last.key.kind, last.given)}` : '') : null; // 틀려도 정답은 안 보여줌 (다시 풀어 보게)
     if (!sel) {
       box.append(h('div', { class: 'ox-pad-head' }, h('span', null, '번호를 누르면 내 답을 넣을 수 있어요'), lastEl));
       return box;

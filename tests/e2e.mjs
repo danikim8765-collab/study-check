@@ -599,7 +599,8 @@ try {
   await kid.click('.ox-keys.n .ox-key:text-is("2")');
   await kid.click('.ox-key.ok');                                // 2번 12 맞음
   await kid.click('.ox-key[aria-label="2번"]');                 // 3번 ② 틀림 (정답 ①)
-  assert.match(await kid.textContent('.ox-pad-last'), /3번.*내 답 ②.*정답 ①/);
+  assert.match(await kid.textContent('.ox-pad-last'), /3번.*내 답 ②/);
+  assert.doesNotMatch(await kid.textContent('.ox-dock'), /정답/);     // 틀려도 정답은 안 알려줌
   await kid.keyboard.type('8');                                 // 4번 키보드로 8 틀림 (정답 7)
   await kid.keyboard.press('Enter');
   await kid.click('.ox-key[aria-label="5번"]');                 // 5번 ⑤ 맞음
