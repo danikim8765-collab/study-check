@@ -43,10 +43,10 @@ for (let i = 0; ; i++) {
 }
 const URL_ = `${BASE}?poll=1000`;
 
-// 기본 책 목차는 아직 없으니 수분감 대수에 테스트용 단원을 넣어서 띄운다
+// 수분감 대수의 실제 목차(주제 12개) 대신 테스트용 단원 2개를 넣어서 띄운다
 const { readFileSync } = await import('node:fs');
 const booksJs = readFileSync(path.join(ROOT, 'public/books.js'), 'utf8')
-  .replace("match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: []",
+  .replace("match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: SBG_ALGEBRA",
     "match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [{ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' }]");
 assert.ok(booksJs.includes("'a1'"), '테스트용 단원을 못 넣었어요');
 
@@ -368,7 +368,7 @@ try {
   await kid.waitForSelector('.ox-home');
   assert.match(await kid.textContent('.ox-chip.on'), /수분감/);
   assert.match(await kid.textContent('.ox-seg .on'), /대수/);
-  assert.deepEqual(await kid.locator('.ox-chip:not(.add)').allTextContents(), ['수분감', '뉴런', '시냅스', '드릴 제로 1']);
+  assert.deepEqual(await kid.locator('.ox-chip:not(.add)').allTextContents(), ['수분감', '뉴런', '시냅스', '드릴 제로 1', '드릴 제로 2']);
   assert.match(await kid.textContent('.ox-banner'), /할 일에서 왔어요/);
   await kid.click('.ox-row:has-text("지수와 로그")');
   await kid.waitForSelector('.ox-unit');

@@ -68,11 +68,26 @@ export const unitOf = (book, unit) => (bookInfo(book)?.units || []).find((u) => 
 
 const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
 
-/** 글 s 안에서 낱말 w의 위치 (-1 = 없음). 숫자로 끝나는 낱말은 바로 뒤에 숫자가 오면 안 맞는다 ('드릴제로1' ≠ '드릴제로12') */
-function findWord(s, w) {
+/** 띄어쓰기를 없앤 글 s와, 원래 글에서 띄어쓰기가 있던 자리(gap: 그 글자 바로 뒤에 띄어쓰기가 있었다) */
+function squeeze(text) {
+  let s = '';
+  const gap = new Set();
+  for (const ch of String(text || '').toLowerCase()) {
+    if (/\s/.test(ch)) { if (s) gap.add(s.length - 1); } else s += ch;
+  }
+  return { s, gap };
+}
+
+/**
+ * 글 s 안에서 낱말 w의 위치 (-1 = 없음). 숫자로 끝나는 낱말은 바로 뒤에 숫자가 붙어 있으면 안 맞는다 ('드릴제로1' ≠ '드릴제로12').
+ * 띄어쓰기를 두고 숫자가 오면 다른 낱말이다 ('드릴제로2 3단원'의 3은 2권의 일부가 아니다).
+ */
+function findWord(s, w, gap = new Set()) {
   if (!w) return -1;
   if (!/\d$/.test(w)) return s.indexOf(w);
-  for (let i = s.indexOf(w); i >= 0; i = s.indexOf(w, i + 1)) if (!/\d/.test(s[i + w.length] || '')) return i;
+  for (let i = s.indexOf(w); i >= 0; i = s.indexOf(w, i + 1)) {
+    if (!/\d/.test(s[i + w.length] || '') || gap.has(i + w.length - 1)) return i;
+  }
   return -1;
 }
 
@@ -82,10 +97,10 @@ function findWord(s, w) {
  * 이름이 긴 책부터 본다 (예: '수분감 확통'이라는 책을 추가했으면 '수분감'보다 먼저).
  */
 export function matchBook(...texts) {
-  const s = norm(texts.filter(Boolean).join(' '));
+  const { s, gap } = squeeze(texts.filter(Boolean).join(' '));
   const cands = allSeries()
     .flatMap((ser) => ser.match.map((w) => ({ ser, w: norm(w) })))
-    .map((c) => ({ ...c, at: findWord(s, c.w) }))
+    .map((c) => ({ ...c, at: findWord(s, c.w, gap) }))
     .filter((c) => c.at >= 0)
     .sort((a, b) => b.w.length - a.w.length);
   if (!cands.length) return null;
@@ -98,7 +113,7 @@ export function matchBook(...texts) {
 
 /**
  * 할 일 글에서 그 책의 단원 찾기 (없으면 null).
- * 단원 이름이 들어 있거나 ('확률의 계산'), 번호로 적었으면 ('Ch.3', 'Chapter 3', '챕터 3', '3단원', '3장') 그 단원.
+ * 단원 이름이 들어 있거나 ('확률의 계산'), 번호로 적었으면 ('Ch.3', 'Chapter 3', '챕터 3', '주제 3', '3단원', '3장') 그 단원.
  * 번호는 목차 순서다. '2~3단원'처럼 범위면 앞 번호.
  */
 export function matchUnit(book, ...texts) {
@@ -107,11 +122,11 @@ export function matchUnit(book, ...texts) {
   const raw = texts.filter(Boolean).join(' ');
   const s = norm(raw);
   const named = units
-    .map((u) => ({ u, w: norm(u.name.replace(/^\s*(chapter|ch)\s*\.?\s*\d+\s*[.:)]?\s*/i, '')) }))
+    .map((u) => ({ u, w: norm(u.name.replace(/^\s*(chapter|ch|주제)\s*\.?\s*\d+\s*[.:)]?\s*/i, '')) }))
     .filter((c) => c.w.length >= 2 && s.includes(c.w))
     .sort((a, b) => b.w.length - a.w.length);
   if (named.length) return named[0].u.id;
-  const m = raw.match(/(?:chapter|ch|챕터)\s*\.?\s*(\d{1,2})(?!\d)/i)
+  const m = raw.match(/(?:chapter|ch|챕터|주제)\s*\.?\s*(\d{1,2})(?!\d)/i)
     || raw.match(/(?<!\d)(\d{1,2})\s*(?:[~\-–]\s*\d{1,2}\s*)?(?:단원|챕터|장)/);
   const n = m ? Number(m[1]) : 0;
   return n >= 1 && n <= units.length ? units[n - 1].id : null;

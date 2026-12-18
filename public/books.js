@@ -22,24 +22,45 @@ export const MAX_SECTIONS = 6;
 
 const ALL = ['algebra', 'calc1', 'stats'];
 
+// 수분감 대수: 목차의 '주제' 하나가 단원 하나 (주제 번호 = 목차 순서). STEP 1·2 정답표가 주제마다 있다.
+// 주제12(수학적 귀납법)는 STEP 1에만 있다.
+const SBG_ALGEBRA = [
+  { id: 'a01', name: '주제1 거듭제곱근' },
+  { id: 'a02', name: '주제2 지수와 로그의 계산 그리고 밑의 변환' },
+  { id: 'a03', name: '주제3 지수함수, 로그함수와 해석 기하' },
+  { id: 'a04', name: '주제4 지수함수, 로그함수의 기하적 관계 해석' },
+  { id: 'a05', name: '주제5 지수와 로그의 방정식과 부등식' },
+  { id: 'a06', name: '주제6 삼각함수의 정의와 그래프' },
+  { id: 'a07', name: '주제7 삼각함수의 도형 활용' },
+  { id: 'a08', name: '주제8 등차수열' },
+  { id: 'a09', name: '주제9 등비수열' },
+  { id: 'a10', name: '주제10 여러 가지 수열의 합' },
+  { id: 'a11', name: '주제11 수열의 귀납적 정의' },
+  { id: 'a12', name: '주제12 수학적 귀납법' },
+];
+
+// 드릴 제로 1·2 확률과 통계 (두 권의 단원 구성이 같다)
+const DRILLZERO_STATS = [
+  { id: 'c1', name: 'Ch.1 경우의 수' },
+  { id: 'c2', name: 'Ch.2 이항정리와 이항계수의 성질' },
+  { id: 'c3', name: 'Ch.3 확률의 계산' },
+  { id: 'c4', name: 'Ch.4 조건부확률, 독립과 종속' },
+  { id: 'c5', name: 'Ch.5 이산확률변수와 이항분포' },
+  { id: 'c6', name: 'Ch.6 연속확률변수와 정규분포' },
+  { id: 'c7', name: 'Ch.7 통계적 추정' },
+];
+
 export const SERIES = [
-  { id: 'sbg', name: '수분감', match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] } },
+  { id: 'sbg', name: '수분감', match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: SBG_ALGEBRA, calc1: [], stats: [] } },
   { id: 'neuron', name: '뉴런', match: ['뉴런'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] } },
   { id: 'synapse', name: '시냅스', match: ['시냅스'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] } },
   {
-    // 드릴 제로 1 확률과 통계 (드릴 제로 2가 들어오면 '드릴제로'만 적힌 할 일은 1권으로 본다)
+    // '드릴제로'만 적힌 할 일은 1권으로 본다 (2권은 '드릴제로2'라고 적어야 한다)
     id: 'drillzero1', name: '드릴 제로 1', match: ['드릴제로1', '드릴제로'], subjects: ['stats'], sections: ['문제'],
-    units: {
-      algebra: [], calc1: [],
-      stats: [
-        { id: 'c1', name: 'Ch.1 경우의 수' },
-        { id: 'c2', name: 'Ch.2 이항정리와 이항계수의 성질' },
-        { id: 'c3', name: 'Ch.3 확률의 계산' },
-        { id: 'c4', name: 'Ch.4 조건부확률, 독립과 종속' },
-        { id: 'c5', name: 'Ch.5 이산확률변수와 이항분포' },
-        { id: 'c6', name: 'Ch.6 연속확률변수와 정규분포' },
-        { id: 'c7', name: 'Ch.7 통계적 추정' },
-      ],
-    },
+    units: { algebra: [], calc1: [], stats: DRILLZERO_STATS },
+  },
+  {
+    id: 'drillzero2', name: '드릴 제로 2', match: ['드릴제로2'], subjects: ['stats'], sections: ['문제'],
+    units: { algebra: [], calc1: [], stats: DRILLZERO_STATS },
   },
 ];

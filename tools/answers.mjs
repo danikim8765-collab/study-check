@@ -13,6 +13,8 @@
 //     }
 //   }
 //   ①~⑤ = 객관식, 숫자 = 단답형. 번호는 start부터 차례로 붙는다.
+//   - = 정답을 넣을 수 없는 문제 (정답이 두 개 이상이라 앱의 숫자 하나 채점에 안 맞는 경우 등).
+//       번호 자리는 그대로 두고 정답만 비운다. 그 문제는 앱에서 '표시 찍기'로 기록한다.
 //
 // 쓰는 법:
 //   node tools/answers.mjs answers/sbg-algebra.json [더 많은 파일…] > /tmp/answers.sql
@@ -31,8 +33,13 @@ import { BOOK_ID_RE, ID_RE, MAX_SECTIONS, MAX_COUNT, normAnswer } from '../publi
 const CIRCLED = { '①': '1', '②': '2', '③': '3', '④': '4', '⑤': '5' };
 const q = (v) => (typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
 
+/** 정답 없이 번호 자리만 두는 표시 */
+export const NO_ANSWER = '-';
+
+/** 정답 한 칸 읽기. NO_ANSWER('-')면 null */
 export function parseAnswer(tok) {
   const t = String(tok).trim();
+  if (t === NO_ANSWER) return null;
   if (CIRCLED[t]) return { kind: 'c', answer: CIRCLED[t] };
   if (/^[0-9]{1,4}$/.test(t)) return { kind: 'n', answer: normAnswer(t) };
   throw new Error(`정답을 읽을 수 없어요: '${t}' (객관식은 ①~⑤, 단답형은 숫자)`);
@@ -52,9 +59,11 @@ export function toSql(file, now = Date.now()) {
       const list = (Array.isArray(def.answers) ? def.answers : String(def.answers || '').split(/[\s,]+/)).filter((x) => String(x).trim());
       if (!list.length || list.length > MAX_COUNT) throw new Error(`${unit} 구분 ${step}: 정답 수가 잘못됐어요 (${list.length})`);
       const parsed = list.map(parseAnswer);
+      if (!parsed.some(Boolean)) throw new Error(`${unit} 구분 ${step}: 정답이 하나도 없어요`);
       const where = `book = ${q(book)} AND unit = ${q(unit)} AND step = ${step}`;
       out.push(`DELETE FROM ox_answers WHERE ${where};`);
       parsed.forEach((a, i) => {
+        if (!a) return; // 정답 없는 번호: 번호 자리만 둔다
         const num = start + i;
         out.push(`INSERT INTO ox_answers (book, unit, step, num, kind, answer, updated_at) VALUES (${q(book)}, ${q(unit)}, ${step}, ${num}, ${q(a.kind)}, ${q(a.answer)}, ${now});`);
         // 이미 자동 채점한 기록은 새 정답으로 다시 채점 (△는 그대로)
@@ -62,7 +71,7 @@ export function toSql(file, now = Date.now()) {
         out.push(`UPDATE ox_marks SET result = CASE WHEN ans = ${q(a.answer)} THEN (CASE WHEN result = 'S' THEN 'S' ELSE 'O' END) ELSE 'X' END WHERE ${where} AND num = ${num} AND round = 0 AND ans IS NOT NULL AND result IN ('O', 'S', 'X');`);
       });
       out.push(`INSERT INTO ox_steps (book, unit, step, count, start, updated_at) VALUES (${q(book)}, ${q(unit)}, ${step}, ${parsed.length}, ${start}, ${now}) ON CONFLICT(book, unit, step) DO UPDATE SET count = excluded.count, start = excluded.start, updated_at = excluded.updated_at;`);
-      total += parsed.length;
+      total += parsed.filter(Boolean).length;
     }
   }
   return { sql: out.join('\n'), total };

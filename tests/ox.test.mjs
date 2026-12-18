@@ -3,8 +3,14 @@ import assert from 'node:assert/strict';
 import * as X from '../public/ox.js';
 import { SERIES } from '../public/books.js';
 
-// 목차가 아직 없으니 테스트용 단원을 넣는다
-SERIES[0].units.algebra.push({ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' });
+// 테스트용 단원을 넣는다 (수분감 대수는 실제 목차를 따로 꺼내 두고, 아래 withRealSbg 안에서만 쓴다)
+const REAL_SBG_ALGEBRA = SERIES[0].units.algebra;
+const TEST_SBG_ALGEBRA = [{ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' }];
+SERIES[0].units.algebra = TEST_SBG_ALGEBRA;
+function withRealSbg(fn) {
+  SERIES[0].units.algebra = REAL_SBG_ALGEBRA;
+  try { fn(); } finally { SERIES[0].units.algebra = TEST_SBG_ALGEBRA; }
+}
 SERIES[0].units.stats.push({ id: 's1', name: '경우의 수' });
 SERIES[1].units.algebra.push({ id: 'n1', name: '지수' });
 
@@ -26,14 +32,26 @@ const raw = {
   ],
 };
 
-test('기본 책: 수분감·뉴런·시냅스는 대수·미적Ⅰ·확통, 드릴 제로 1은 확통만', () => {
-  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '드릴 제로 1']);
+test('기본 책: 수분감·뉴런·시냅스는 대수·미적Ⅰ·확통, 드릴 제로 1·2는 확통만', () => {
+  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '드릴 제로 1', '드릴 제로 2']);
   for (const s of X.allSeries().slice(0, 3)) assert.deepEqual(s.subjects, ['algebra', 'calc1', 'stats']);
   assert.deepEqual(X.seriesById('drillzero1').subjects, ['stats']);
   assert.equal(X.bookLabel('drillzero1-stats'), '드릴 제로 1 확통');
   assert.deepEqual(X.sectionsOf('drillzero1-stats'), ['문제']);
   assert.equal(X.bookInfo('drillzero1-stats').units.length, 7);
   assert.equal(X.bookInfo('drillzero1-algebra'), null);
+  assert.deepEqual(X.seriesById('drillzero2').subjects, ['stats']);
+  assert.equal(X.bookLabel('drillzero2-stats'), '드릴 제로 2 확통');
+  assert.deepEqual(X.sectionsOf('drillzero2-stats'), ['문제']);
+  assert.deepEqual(X.bookInfo('drillzero2-stats').units.map((u) => u.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7']);
+  assert.equal(X.bookInfo('drillzero2-algebra'), null);
+  // 수분감 대수는 목차의 주제 12개가 단원 (a01~a12), 미적·확통은 아직 준비 중
+  withRealSbg(() => {
+    assert.deepEqual(X.bookInfo('sbg-algebra').units.map((u) => u.id), Array.from({ length: 12 }, (_, i) => `a${String(i + 1).padStart(2, '0')}`));
+    assert.equal(X.bookInfo('sbg-algebra').units[11].name, '주제12 수학적 귀납법');
+  });
+  assert.equal(X.bookInfo('sbg-calc1').units.length, 0);
+  assert.equal(X.bookInfo('sbg-stats').units.length, 1); // (이 테스트 파일이 넣은 테스트용 단원)
   // 기본 책 단원 id는 겹치면 안 된다
   for (const s of SERIES) for (const list of Object.values(s.units)) assert.equal(new Set(list.map((u) => u.id)).size, list.length);
   assert.equal(X.bookLabel('synapse-calc1'), '시냅스 미적Ⅰ');
@@ -69,6 +87,39 @@ test('드릴 제로: 권 번호, 할 일에서 단원 알아보기', () => {
   assert.equal(X.matchUnit(D, '드릴제로1'), null);                                           // 단원 모름 → 책 첫 화면
   assert.equal(X.matchUnit(D, '드릴제로1 Ch.9'), null);                                       // 없는 단원
 });
+
+test('드릴 제로 2: 1권과 구분, 단원 알아보기', () => {
+  const D1 = 'drillzero1-stats';
+  const D2 = 'drillzero2-stats';
+  assert.deepEqual(X.matchBook('수학', '드릴제로2 Ch.3'), { series: 'drillzero2', book: D2 });
+  assert.deepEqual(X.matchBook('수학', '드릴 제로 2 3단원'), { series: 'drillzero2', book: D2 });
+  assert.deepEqual(X.matchBook('수학', '드릴제로2 3단원'), { series: 'drillzero2', book: D2 });    // 2 다음의 3은 단원 번호
+  assert.deepEqual(X.matchBook('수학', '드릴제로2 5~7단원'), { series: 'drillzero2', book: D2 });
+  assert.equal(X.matchUnit(D2, '드릴제로2 3단원'), 'c3');
+  assert.equal(X.matchUnit(D2, '드릴제로2 5~7단원'), 'c5');
+  assert.deepEqual(X.matchBook('수학', '드릴제로1 2단원'), { series: 'drillzero1', book: D1 });
+  assert.deepEqual(X.matchBook('수학', '드릴제로23단원'), { series: 'drillzero1', book: D1 });   // 띄어쓰기 없이 붙으면 23권 (없는 권) → 권 번호 없는 글로 본다
+  assert.deepEqual(X.matchBook('확통', '드릴제로 챕터 2'), { series: 'drillzero1', book: D1 }); // 권 번호 없으면 1권
+  assert.deepEqual(X.matchBook('수학', '드릴제로1 Ch.3'), { series: 'drillzero1', book: D1 });
+  assert.equal(X.matchBook('수학', '드릴제로3 Ch.1')?.series, 'drillzero1');                    // 없는 권은 권 번호 없는 글로 본다
+  assert.equal(X.matchUnit(D2, '드릴제로2 Ch.6'), 'c6');
+  assert.equal(X.matchUnit(D2, '드릴 제로 2 확률의 계산 풀기'), 'c3');
+  assert.equal(X.matchUnit(D2, '드릴제로2'), null);
+});
+
+test('수분감 대수: 주제 번호·이름으로 단원 알아보기', () => withRealSbg(() => {
+  const B = 'sbg-algebra';
+  assert.deepEqual(X.matchBook('수학', '수분감 대수 주제3'), { series: 'sbg', book: B });
+  assert.equal(X.matchUnit(B, '수분감 대수 주제3'), 'a03');
+  assert.equal(X.matchUnit(B, '수분감 대수 주제 12 STEP 1'), 'a12');                          // 두 자리 번호
+  assert.equal(X.matchUnit(B, '수분감 대수 주제1 STEP 2'), 'a01');                            // 1 ≠ 10~12
+  assert.equal(X.matchUnit(B, '수분감 대수 3단원'), 'a03');
+  assert.equal(X.matchUnit(B, '수분감 대수 등차수열 STEP 1'), 'a08');                         // 이름 (주제 번호는 없어도 됨)
+  assert.equal(X.matchUnit(B, '수분감 대수 삼각함수의 도형 활용'), 'a07');
+  assert.equal(X.matchUnit(B, '수분감 대수 주제 13'), null);                                  // 없는 주제
+  assert.equal(X.matchUnit(B, '수분감 대수 STEP 1'), null);                                   // 단원 모름 → 책 첫 화면
+  assert.equal(X.matchUnit('sbg-calc1', '수분감 미적 주제1'), null);                         // 단원 목록이 없는 책
+}));
 
 test('책마다 채점 방식: 기본은 auto, 바꾼 것은 덮어쓰기', () => {
   let idx = X.buildIndex({ modes: [['drillzero1-stats', 'ox']] });
@@ -146,7 +197,7 @@ test('추가한 책: 과목·구분·단원, 할 일 연결', () => {
     { id: 'c2', name: '마플 확통', subjects: ['stats'], sections: ['문제'], units: { stats: [{ id: 'u1', name: '순열' }] } },
     { id: 'c3', name: '수분감 확통 N제', subjects: ['stats'], sections: ['문제'], units: {} },
   ]);
-  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '드릴 제로 1', '쎈', '마플 확통', '수분감 확통 N제']);
+  assert.deepEqual(X.allSeries().map((s) => s.name), ['수분감', '뉴런', '시냅스', '드릴 제로 1', '드릴 제로 2', '쎈', '마플 확통', '수분감 확통 N제']);
   assert.deepEqual(X.sectionsOf('c1-algebra'), ['A', 'B', 'C']);
   assert.equal(X.bookInfo('c1-stats'), null); // 고르지 않은 과목
   assert.deepEqual(X.matchBook('수학', '쎈 대수 B단계 p.30'), { series: 'c1', book: 'c1-algebra' });
@@ -229,6 +280,22 @@ test('정답 넣는 도구: 객관식·단답형 읽기, SQL 만들기', async (
   assert.match(sql, /ox_steps .* VALUES \('sbg-algebra', 'a1', 1, 3, 5, 1\)/);
   assert.match(sql, /UPDATE ox_marks SET result = CASE WHEN ans = '12'/);
   assert.throws(() => toSql({ book: 'x', units: {} }), /책 id/);
+});
+
+test('정답 넣는 도구: "-"는 번호 자리만 두고 정답은 비운다', async () => {
+  const { parseAnswer, toSql, NO_ANSWER } = await import('../tools/answers.mjs');
+  assert.equal(NO_ANSWER, '-');
+  assert.equal(parseAnswer('-'), null);
+  const { sql, total } = toSql({ book: A, units: { a1: { 1: { start: 1, answers: '④ - ① 36' } } } }, 1);
+  assert.equal(total, 3);                                                                     // 정답이 들어간 문제 수
+  assert.match(sql, /VALUES \('sbg-algebra', 'a1', 1, 1, 'c', '4', 1\)/);
+  assert.doesNotMatch(sql, /VALUES \('sbg-algebra', 'a1', 1, 2,/);                            // 2번은 정답 없음
+  assert.match(sql, /VALUES \('sbg-algebra', 'a1', 1, 3, 'c', '1', 1\)/);                    // 3번은 그대로 3번
+  assert.match(sql, /VALUES \('sbg-algebra', 'a1', 1, 4, 'n', '36', 1\)/);
+  assert.match(sql, /ox_steps .* VALUES \('sbg-algebra', 'a1', 1, 4, 1, 1\)/);               // 문제 수는 빈 자리까지 4
+  assert.match(sql, /DELETE FROM ox_answers WHERE book = 'sbg-algebra' AND unit = 'a1' AND step = 1;/); // 예전 정답은 지움
+  assert.throws(() => toSql({ book: A, units: { a1: { 1: { answers: '- -' } } } }), /정답이 하나도 없어요/);
+  assert.throws(() => toSql({ book: A, units: { a1: { 1: { answers: ['12, 34'] } } } }), /읽을 수 없어요/); // 한 칸에 두 정답은 거부
 });
 
 test('문제별 코멘트: 쌓이고, 지우면 빠지고, 문제마다 따로', () => {
