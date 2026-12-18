@@ -15,7 +15,7 @@
 
 ## 1. 구조
 
-- **Cloudflare Pages**가 `public/` 폴더(화면)와 `functions/`(서버 API)를 올려요. 지금 프로젝트는 GitHub와 연결돼 있지 않아서 `main`에 올려도 저절로 배포되지 않아요. 고친 뒤에는 `npx wrangler pages deploy public --project-name study-check --branch main`(또는 Cloudflare API)으로 직접 배포해요.
+- **Cloudflare Pages**가 `public/` 폴더(화면)와 `functions/`(서버 API)를 올려요. 이 프로젝트는 GitHub 저장소와 연결돼 있어서 `main`에 올리면(합치면) 저절로 운영에 배포돼요(1~2분). 손으로 올려야 할 때는 `npx wrangler pages deploy public --project-name study-check --branch main`을 써요.
 - **Cloudflare D1** 데이터베이스(`study-check`)에 진도표, 체크, 요청, 계정(비밀번호는 해시로만)을 저장해요. 표 구조는 [`schema.sql`](schema.sql)에 있어요.
 - 체크·승인·진도표 반영은 서버(`functions/api/[[route]].js`)가 로그인 토큰으로 부모님 계정인지 확인한 뒤에만 처리해요.
 
