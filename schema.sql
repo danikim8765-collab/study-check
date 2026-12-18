@@ -106,3 +106,15 @@ CREATE TABLE IF NOT EXISTS ox_modes (
   updated_at INTEGER NOT NULL
 );
 
+-- 문제별 코멘트 (학생 계정만 남김, 로그인한 계정에게만 보임)
+CREATE TABLE IF NOT EXISTS ox_notes (
+  id TEXT PRIMARY KEY,           -- 폰에서 만든 무작위 id (다시 보내도 한 번만 들어가게)
+  book TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  step INTEGER NOT NULL,
+  num INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  date TEXT NOT NULL,            -- 남긴 날 (KST)
+  at INTEGER NOT NULL
+);
+

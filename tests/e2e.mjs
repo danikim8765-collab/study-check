@@ -670,7 +670,8 @@ try {
   await shot(kid, '17-kid-mode');
   await kid.click('.ox-row:has-text("삼각함수")');
   await kid.waitForSelector('.ox-brushbar');
-  assert.equal(await kid.locator('.ox-pad, .ox-seg.dock, .ox-keyhint').count(), 0);
+  assert.equal(await kid.locator('.ox-pad, .ox-keyhint').count(), 0);
+  assert.deepEqual(await kid.locator('.ox-seg.dock button').allTextContents(), ['표시 찍기', '코멘트']); // 내 답 넣기는 없음
   assert.equal(await kid.textContent('.ox-step[data-step="1"] .ox-cell[data-num="3"] .ox-mine'), '②'); // 전에 넣은 내 답은 그대로
   await mom.click('.ox-back');
   await mom.waitForSelector('.ox-mode-ro:has-text("○✕만 찍기")', { timeout: 5000 });
@@ -839,6 +840,76 @@ try {
   await kid.waitForSelector('.ox-rv:has-text("문제 · 2번")');
   assert.match(await kid.textContent('.ox-rv:has-text("문제 · 2번") .ox-hist'), /★/);
   step('★: 틀렸다가 답을 다시 넣어 맞히면 ★, 다시 볼 문제에도 올라옴 (누르고 저장해도 화면이 깜빡이지 않음)');
+
+  // 46. 문제별 코멘트: 학생만 남기고, 여러 개 쌓이고, 다시 볼 문제·부모님 화면에서도 보임
+  await kid.click('.ox-back');
+  await kid.click('.ox-row:has-text("Ch.3")');
+  await kid.waitForSelector('.ox-pad');
+  await kid.click('.ox-cell[data-num="3"]');
+  await kid.click('.ox-key[aria-label="2번"]');                    // 3번 ② → ✕ (정답 ③)
+  await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="3"]').className.includes('r-X'));
+  await kid.click('.ox-seg.dock button:has-text("코멘트")');      // 방금 채점한 3번이 골라져 있음
+  await kid.waitForSelector('.ox-notepanel .ox-pad-head:has-text("3번 코멘트")');
+  await kid.fill('.ox-note-in', '  경우 나누기 빠뜨림  ');
+  await kid.click('.ox-note-form .ox-btn');
+  await kid.waitForSelector('.ox-notepanel .ox-nt-t:text-is("경우 나누기 빠뜨림")');
+  await kid.fill('.ox-note-in', '다음엔 표 그려서 세기');
+  await kid.click('.ox-note-form .ox-btn');
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-notepanel .ox-nt').length === 2);
+  assert.equal(await kid.inputValue('.ox-note-in'), '');
+  assert.equal(await kid.locator('.ox-cell[data-num="3"] .ox-has-note').count(), 1);
+  assert.match(await kid.getAttribute('.ox-cell[data-num="3"]', 'aria-label'), /코멘트 2개/);
+  await kid.click('.ox-cell[data-num="2"]');                      // 다른 문제를 누르면 그 문제 코멘트
+  await kid.waitForSelector('.ox-notepanel .ox-pad-head:has-text("2번 코멘트")');
+  assert.equal(await kid.locator('.ox-notepanel .ox-nt').count(), 0);
+  assert.match(await kid.getAttribute('.ox-cell[data-num="2"]', 'class'), /r-S/); // 코멘트 모드에서 눌러도 표시는 그대로
+  await kid.click('.ox-cell[data-num="3"]');
+  await kid.waitForSelector('.ox-save.ok');
+  await shot(kid, '26-note-panel');
+  // 지우기 → 되돌리기
+  await kid.click('.ox-notepanel .ox-nt:has-text("다음엔") .ox-nt-del');
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-notepanel .ox-nt').length === 1);
+  await kid.click('.toast-act');
+  await kid.waitForFunction(() => document.querySelectorAll('.ox-notepanel .ox-nt').length === 2);
+  await kid.waitForSelector('.ox-save.ok');
+  // 다시 볼 문제에 코멘트가 같이, 거기서도 남길 수 있음
+  await kid.click('.ox-back');
+  await kid.click('.ox-row:has-text("다시 볼 문제")');
+  const rv1 = kid.locator('.ox-rv').filter({ hasText: '문제 · 3번' });
+  await rv1.locator('.ox-nt-t:text-is("경우 나누기 빠뜨림")').waitFor();
+  await rv1.locator('.ox-note-add').click();
+  await rv1.locator('.ox-note-in').fill('다시 풀 때 시간 재기');
+  await rv1.locator('.ox-note-form .ox-btn').click();
+  await rv1.locator('.ox-nt-t:text-is("다시 풀 때 시간 재기")').waitFor();
+  await kid.waitForSelector('.ox-save.ok');
+  await shot(kid, '27-note-review');
+  // 새로고침해도 남아 있음
+  await kid.reload();
+  await kid.waitForSelector('#loading', { state: 'hidden' });
+  await kid.click('.tab[data-view=ox]');
+  await kid.click('.ox-chip:has-text("드릴 제로 1")');
+  await kid.click('.ox-row:has-text("다시 볼 문제")');
+  await kid.locator('.ox-rv').filter({ hasText: '문제 · 3번' }).locator('.ox-nt').nth(2).waitFor();
+  // 부모님: 보기만 (다시 볼 문제와 단원 화면 아래)
+  await mom.click('.tab[data-view=ox]');
+  await mom.click('.ox-back').catch(() => {});
+  await mom.click('.ox-chip:has-text("드릴 제로 1")');
+  await mom.click('.ox-row:has-text("Ch.3")');
+  await mom.waitForSelector('.ox-stepnotes .ox-nt-t:text-is("경우 나누기 빠뜨림")', { timeout: 5000 });
+  assert.equal(await mom.locator('.ox-nt-del, .ox-note-in, .ox-dock').count(), 0);
+  await shot(mom, '28-note-parent');
+  // 로그인 안 한 사람에게는 코멘트를 안 보내고, 학생 계정이 아니면 못 남김
+  const anon = await (await fetch(`${BASE}api/state`)).json();
+  assert.deepEqual(anon.ox.notes, []);
+  const momNote = await mom.evaluate(() => fetch('api/ox', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${localStorage.getItem('studycheck.token')}` },
+    body: JSON.stringify({ changes: [{ t: 'note', id: 'momnote01', book: 'drillzero1-stats', unit: 'c3', step: 1, num: 3, text: 'x', date: '2027-01-06' }] }),
+  }).then((r) => r.status));
+  assert.equal(momNote, 403);
+  const anonNote = await fetch(`${BASE}api/ox`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ changes: [{ t: 'note', id: 'anonnote01', book: 'drillzero1-stats', unit: 'c3', step: 1, num: 3, text: 'x', date: '2027-01-06' }] }) });
+  assert.equal(anonNote.status, 403);
+  step('문제별 코멘트: 학생이 여러 개 남기고 지우기·되돌리기, 다시 볼 문제에도 보이고, 부모님은 보기만, 로그인 안 하면 안 보임');
 
   console.log('\nE2E 모두 통과');
 } finally {

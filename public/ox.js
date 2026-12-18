@@ -23,6 +23,8 @@ export const MAX_COUNT = 300;
 export const ID_RE = /^[a-z0-9-]{1,20}$/;
 export const SERIES_ID_RE = /^[a-z0-9]{1,12}$/;
 export const ANS_RE = /^[0-9]{1,4}$/;
+export const NOTE_ID_RE = /^[a-z0-9]{6,24}$/;
+export const NOTE_MAX = 500; // 코멘트 한 개 글자 수
 export const CIRCLED = ['', '①', '②', '③', '④', '⑤'];
 export const BOOK_ID_RE = new RegExp(`^[a-z0-9]{1,12}-(${SUBJECTS.map((s) => s.id).join('|')})$`);
 export { SUBJECTS, MAX_SECTIONS, DEFAULT_SECTIONS };
@@ -122,8 +124,12 @@ export function applyChanges(raw, changes = []) {
   const steps = new Map((raw.steps || []).map((r) => [`${r[0]}/${r[1]}/${r[2]}`, r]));
   const marks = new Map((raw.marks || []).map((r) => [`${pkey(r[0], r[1], r[2], r[3])}/${r[4]}`, r]));
   const modes = new Map(raw.modes || []);
+  const notes = new Map((raw.notes || []).map((r) => [r[0], r]));
   for (const c of changes) {
-    if (c.t === 'mode') {
+    if (c.t === 'note') {
+      if (c.text == null) notes.delete(c.id);
+      else notes.set(c.id, [c.id, c.book, c.unit, c.step, c.num, c.text, c.date, c.at || 0]);
+    } else if (c.t === 'mode') {
       modes.set(c.book, c.mode);
     } else if (c.t === 'step') {
       steps.set(`${c.book}/${c.unit}/${c.step}`, [c.book, c.unit, c.step, c.count, c.start]);
@@ -139,7 +145,7 @@ export function applyChanges(raw, changes = []) {
       }
     }
   }
-  return { ...raw, steps: [...steps.values()], marks: [...marks.values()], modes: [...modes] };
+  return { ...raw, steps: [...steps.values()], marks: [...marks.values()], modes: [...modes], notes: [...notes.values()] };
 }
 
 const ukey = (b, u) => `${b}/${u}`;
@@ -159,7 +165,23 @@ export function buildIndex(raw = {}) {
     probs.get(k).tries.push({ round, res, date, at, ans: ans ?? null });
   }
   for (const p of probs.values()) p.tries.sort((a, b) => a.round - b.round);
-  return { steps, probs, modes: new Map(raw.modes || []) };
+  // 문제별 코멘트 (학생이 남김, 오래된 것부터)
+  const notes = new Map();
+  for (const [id, b, u, s, n, text, date, at] of raw.notes || []) {
+    const k = pkey(b, u, s, n);
+    if (!notes.has(k)) notes.set(k, []);
+    notes.get(k).push({ id, text, date, at });
+  }
+  for (const list of notes.values()) list.sort((a, b) => a.at - b.at || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { steps, probs, modes: new Map(raw.modes || []), notes };
+}
+
+/** 한 문제의 코멘트 목록 (없으면 빈 배열) */
+export const notesOf = (idx, b, u, s, n) => idx.notes?.get(pkey(b, u, s, n)) || [];
+
+/** 코멘트 글: 앞뒤 공백·너무 많은 빈 줄 정리 */
+export function cleanNote(text) {
+  return String(text ?? '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** 책의 채점 방식: 'auto' 정답이 있으면 내 답을 넣어 채점 | 'ox' ○✕만 찍기 */

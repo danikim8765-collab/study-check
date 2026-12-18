@@ -46,11 +46,14 @@ export function createOx(ctx) {
     fillTo: {},
     draft: null,             // 책 추가·고치기 중인 내용
     confirmDelete: false,
-    mode: 'ans',             // 정답이 있는 단원: 'ans' 내 답 넣기 | 'mark' 표시 찍기
+    mode: 'ans',             // 'ans' 내 답 넣기(정답이 있는 단원) | 'mark' 표시 찍기 | 'note' 코멘트
     sel: null,               // 답을 넣을 문제 { step, num }
     buf: '',                 // 단답형 입력 중인 숫자
     last: null,              // 방금 채점한 문제
     reveal: new Set(),       // 다시 볼 문제에서 정답을 펼친 문제
+    noteSel: null,           // 코멘트를 보는 문제 { unit, step, num }
+    noteDraft: {},           // 문제마다 쓰다 만 코멘트
+    noteOpen: null,          // 다시 볼 문제에서 코멘트 쓰기를 펼친 문제
   };
 
   // ---------- 저장 ----------
@@ -321,6 +324,9 @@ export function createOx(ctx) {
   /** 이 단원에서 내 답 넣기를 쓸 수 있나 (자동 채점 + 학생 로그인 + 정답을 받아 둠) */
   const canAnswer = (b, u) => !readOnly() && ctx.isStudent() && !!answers && autoGrade(b, u);
   const ansMode = (b, u) => canAnswer(b, u) && ui.mode === 'ans';
+  const noteMode = () => !readOnly() && ui.mode === 'note';
+  /** 코멘트를 보고 있는 문제 (이 단원 것만) */
+  const noteSel = () => (ui.noteSel && ui.noteSel.unit === ui.unit ? ui.noteSel : null);
 
   function selectCell(s, n) {
     ui.sel = { step: s, num: n };
@@ -481,6 +487,8 @@ export function createOx(ctx) {
       `${st.solved}/${st.total}`, st.X ? ` · ✕ ${st.X}` : '', st.T ? ` · △ ${st.T}` : '', st.S ? ` · ★ ${st.S}` : '', st.O ? ` · ○ ${st.O}` : ''));
 
     const answering = ansMode(b, u) && isKeyed(b, u, s);
+    const noting = noteMode();
+    const nsel = noting ? noteSel() : null;
     const grid = h('div', { class: 'ox-grid' });
     for (const n of X.stepNums(info)) {
       const p = X.problem(idx, b, u, s, n);
@@ -494,18 +502,21 @@ export function createOx(ctx) {
         again ? h('span', { class: `ox-again mk-${p.tries[p.tries.length - 1].res}`, title: '다시 본 문제' }) : null,
         mine != null && !ro ? h('span', { class: 'ox-mine' }, X.showAnswer(key?.kind || 'n', mine)) : null,
       ];
-      const label = `${n}번 ${res ? X.MARK_NAME[res] : '기록 없음'}`;
-      const selCls = answering && ui.sel && ui.sel.step === s && ui.sel.num === n ? ' sel' : '';
+      const notes = X.notesOf(idx, b, u, s, n).length;
+      if (notes) inner.push(noteIcon('ox-has-note'));
+      const label = `${n}번 ${res ? X.MARK_NAME[res] : '기록 없음'}${notes ? ` · 코멘트 ${notes}개` : ''}`;
+      const selCls = (answering && ui.sel && ui.sel.step === s && ui.sel.num === n) || (nsel && nsel.step === s && nsel.num === n) ? ' sel' : '';
       grid.append(ro
         ? h('div', { class: `ox-cell r-${res || 'none'}`, 'aria-label': label }, inner)
         : h('button', {
           class: `ox-cell r-${res || 'none'}${selCls}`, type: 'button', 'aria-label': label, 'data-num': n,
-          onclick: () => (answering ? selectCell(s, n) : tapCell(b, u, s, n)),
+          onclick: () => (noting ? selectNote(s, n) : answering ? selectCell(s, n) : tapCell(b, u, s, n)),
         }, inner));
     }
     card.append(grid);
+    if (ro) card.append(stepNotes(b, u, s));
 
-    if (!ro && !answering) {
+    if (!ro && !answering && !noting) {
       card.append(h('div', { class: 'ox-fill' },
         numInput({ value: fillTo, min: info.start, max: last, label: '여기까지', onSet: (v) => { ui.fillTo[fkey] = v; ctx.rerender(); } }),
         h('span', null, '번까지'),
@@ -550,16 +561,24 @@ export function createOx(ctx) {
       out.push(h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.'));
       return out;
     }
-    out.push(h('p', { class: 'ox-note' }, answering
-      ? '번호를 누르고 아래에서 내 답을 누르면 바로 채점돼요. 맞았지만 한 번 더 볼 문제는 "표시 찍기"에서 △로 바꿔요.'
-      : '아래에서 표시를 고르고 번호를 누르세요. 같은 표시를 한 번 더 누르면 지워져요. 누르는 대로 바로 저장돼요.'));
+    const noting = noteMode();
+    out.push(h('p', { class: 'ox-note' }, noting
+      ? '번호를 누르고 아래에 코멘트를 남겨요. 여러 개 쌓을 수 있고, 다시 볼 문제에서도 같이 보여요.'
+      : answering
+        ? '번호를 누르고 아래에서 내 답을 누르면 바로 채점돼요. 반만 맞았거나 풀다 만 문제는 "표시 찍기"에서 △로 바꿔요.'
+        : '아래에서 표시를 고르고 번호를 누르세요. 같은 표시를 한 번 더 누르면 지워져요. 누르는 대로 바로 저장돼요.'));
     const dock = h('div', { class: 'ox-dock' });
-    if (canAnswer(b, u)) {
-      dock.append(seg([{ id: 'ans', label: '내 답 넣기' }, { id: 'mark', label: '표시 찍기' }], ui.mode,
-        (id) => { ui.mode = id; ctx.rerender(); }, 'dock'));
-    }
+    const modes = [...(canAnswer(b, u) ? [{ id: 'ans', label: '내 답 넣기' }] : []), { id: 'mark', label: '표시 찍기' }, { id: 'note', label: '코멘트' }];
+    dock.append(seg(modes, modes.some((m) => m.id === ui.mode) ? ui.mode : 'mark', (id) => {
+      // 방금 채점한 문제에 바로 코멘트를 달 수 있게
+      if (id === 'note' && ui.mode === 'ans' && ui.last) ui.noteSel = { unit: u, step: ui.last.step, num: ui.last.num };
+      ui.mode = id;
+      ctx.rerender();
+    }, 'dock'));
     if (answering) {
       dock.append(answerPad(b, u));
+    } else if (noting) {
+      dock.append(notePanel(b, u));
     } else {
       dock.append(h('div', { class: 'ox-brushbar', role: 'radiogroup', 'aria-label': '찍을 표시' },
         BRUSHES.map((br) => h('button', {
@@ -570,6 +589,111 @@ export function createOx(ctx) {
     }
     out.push(dock);
     return out;
+  }
+
+  // ---------- 문제별 코멘트 (학생만 남김) ----------
+
+  const noteIcon = (cls) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    el.setAttribute('class', cls);
+    el.setAttribute('viewBox', '0 0 16 16');
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<path d="M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 13 11.5H7.5L4 14v-2.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5z" fill="currentColor"/>';
+    return el;
+  };
+  const newNoteId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => (x % 36).toString(36)).join('');
+  const nkey = (b, u, s, n) => `${b}/${u}/${s}/${n}`;
+
+  function selectNote(s, n) {
+    ui.noteSel = { unit: ui.unit, step: s, num: n };
+    ctx.rerender();
+  }
+
+  function addNote(b, u, s, n, input) {
+    const text = X.cleanNote(input.value);
+    if (!text) { ctx.toast('코멘트 내용을 적어 주세요.'); return; }
+    if (text.length > X.NOTE_MAX) { ctx.toast(`코멘트는 ${X.NOTE_MAX}자까지 적을 수 있어요.`); return; }
+    input.blur();
+    input.value = '';
+    ui.noteDraft[nkey(b, u, s, n)] = '';
+    if (ui.noteOpen === nkey(b, u, s, n)) ui.noteOpen = null;
+    change([{ t: 'note', id: newNoteId(), book: b, unit: u, step: s, num: n, text, date: ctx.today() }]);
+  }
+
+  function deleteNote(b, u, s, n, nt) {
+    change([{ t: 'note', id: nt.id, text: null }]);
+    ctx.toast('코멘트를 지웠어요.', 4000, {
+      label: '되돌리기', fn: () => change([{ t: 'note', id: nt.id, book: b, unit: u, step: s, num: n, text: nt.text, date: nt.date }]),
+    });
+  }
+
+  /** 코멘트 목록. 학생이면 지우기 버튼 */
+  function noteList(b, u, s, n, list) {
+    const del = !readOnly() && ctx.isStudent();
+    return h('ul', { class: 'ox-notes' }, list.map((nt) => h('li', { class: 'ox-nt' },
+      h('span', { class: 'ox-nt-d' }, L.formatShort(nt.date).replace(/ \(.\)$/, '')),
+      h('span', { class: 'ox-nt-t' }, nt.text),
+      del ? h('button', { type: 'button', class: 'ox-nt-del', 'aria-label': '코멘트 지우기', onclick: () => deleteNote(b, u, s, n, nt) }, '지우기') : null)));
+  }
+
+  /** 코멘트 쓰는 칸 (학생 계정 로그인했을 때만) */
+  function noteForm(b, u, s, n) {
+    if (!ctx.isStudent()) {
+      return h('div', { class: 'ox-note-login' },
+        h('span', null, '코멘트는 학생 계정으로 로그인하면 남길 수 있어요.'),
+        h('button', { class: 'ox-btn small', type: 'button', onclick: () => ctx.openStudentLogin() }, '로그인'));
+    }
+    const k = nkey(b, u, s, n);
+    const input = h('textarea', {
+      class: 'ox-note-in', rows: 2, maxlength: X.NOTE_MAX, 'aria-label': `${n}번 코멘트`,
+      placeholder: '예: 부호 실수. 다음엔 그래프부터 그려 보기',
+      value: ui.noteDraft[k] || '',
+      oninput: (e) => { ui.noteDraft[k] = e.target.value; },
+    });
+    return h('div', { class: 'ox-note-form' }, input,
+      h('button', { class: 'ox-btn', type: 'button', onclick: () => addNote(b, u, s, n, input) }, '남기기'));
+  }
+
+  /** 단원 화면 아래 코멘트 판 */
+  function notePanel(b, u) {
+    const sel = noteSel();
+    const box = h('div', { class: 'ox-notepanel' });
+    if (!sel) {
+      box.append(h('div', { class: 'ox-pad-head' }, h('span', null, '번호를 누르면 그 문제 코멘트를 보고 남길 수 있어요')));
+      return box;
+    }
+    const list = X.notesOf(idx, b, u, sel.step, sel.num);
+    box.append(h('div', { class: 'ox-pad-head' },
+      h('b', null, `${stepName(b, sel.step)} · ${sel.num}번 코멘트`),
+      list.length ? h('span', { class: 'ox-pad-kind' }, `${list.length}개`) : null));
+    if (list.length) box.append(noteList(b, u, sel.step, sel.num, list));
+    box.append(noteForm(b, u, sel.step, sel.num));
+    return box;
+  }
+
+  /** 부모님 화면: 구분 카드 아래에 코멘트 모아 보기 */
+  function stepNotes(b, u, s) {
+    const rows = [];
+    for (const n of X.stepNums(X.stepInfo(idx, b, u, s))) {
+      const list = X.notesOf(idx, b, u, s, n);
+      if (list.length) rows.push(h('div', { class: 'ox-stepnote' }, h('b', null, `${n}번`), noteList(b, u, s, n, list)));
+    }
+    return rows.length ? h('div', { class: 'ox-stepnotes' }, h('span', { class: 'ox-stepnotes-h' }, noteIcon('ox-nt-ic'), '코멘트'), rows) : null;
+  }
+
+  /** 다시 볼 문제 한 줄에 붙는 코멘트 */
+  function reviewNotes(p) {
+    const list = X.notesOf(idx, p.book, p.unit, p.step, p.num);
+    const k = nkey(p.book, p.unit, p.step, p.num);
+    const canWrite = !readOnly() && ctx.isStudent();
+    const out = [];
+    if (list.length) out.push(noteList(p.book, p.unit, p.step, p.num, list));
+    if (canWrite && ui.noteOpen === k) out.push(noteForm(p.book, p.unit, p.step, p.num));
+    else if (canWrite) {
+      out.push(h('button', { type: 'button', class: 'ox-reveal ox-note-add', onclick: () => { ui.noteOpen = k; ctx.rerender(); } },
+        noteIcon('ox-nt-ic'), list.length ? '코멘트 더 남기기' : '코멘트 남기기'));
+    }
+    return out.length ? h('div', { class: 'ox-rv-notes' }, out) : null;
   }
 
   // ---------- 다시 볼 문제 ----------
@@ -638,7 +762,8 @@ export function createOx(ctx) {
         ro ? null : h('div', { class: 'ox-rv-btns', role: 'group', 'aria-label': `${p.num}번 다시 본 결과` },
           ['O', 'T', 'X'].map((res) => h('button', {
             type: 'button', class: `ox-pick p-${res}`, 'aria-label': X.MARK_NAME[res], onclick: () => recordAgain(p, res),
-          }, X.MARK[res])))));
+          }, X.MARK[res]))),
+        reviewNotes(p)));
     }
     if (!ro && items.length) out.push(h('p', { class: 'ox-note' }, '다시 풀어 보고 결과를 눌러요. ○를 누르면 목록에서 빠지고, △·✕는 그대로 남아요.'));
     return out;
@@ -902,10 +1027,11 @@ export function createOx(ctx) {
     // 통째로 갈아끼우지 않고 바뀐 곳만 고친다 (누를 때마다 깜빡이지 않게)
     morph(area, h('div', null, h('div', { class: `ox ox-${ui.screen}` }, kids)));
     // 고른 칸이 아래 입력판에 가려지면 위로 올린다 (칸이 바뀌었을 때만: 저장 후 다시 그릴 때 또 움직이지 않게)
-    const selKey = ui.screen === 'unit' && ui.sel ? `${ui.unit}:${ui.sel.step}:${ui.sel.num}` : '';
+    const cur = ui.screen !== 'unit' ? null : noteMode() ? noteSel() : ui.sel;
+    const selKey = cur ? `${ui.mode}:${ui.unit}:${cur.step}:${cur.num}` : '';
     if (selKey === scrolledSel) return;
     scrolledSel = selKey;
-    const cell = selKey && area.querySelector(`.ox-step[data-step="${ui.sel.step}"] .ox-cell.sel`);
+    const cell = selKey && area.querySelector(`.ox-step[data-step="${cur.step}"] .ox-cell.sel`);
     const dock = cell && area.querySelector('.ox-dock');
     if (cell && dock) {
       const r = cell.getBoundingClientRect();

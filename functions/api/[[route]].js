@@ -9,7 +9,7 @@
 //           로그인 토큰은 Authorization: Bearer 헤더로 온다
 
 import { todayKST, applyRequest, newId } from '../../public/logic.js';
-import { BOOK_ID_RE, RESULTS, MODES, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer } from '../../public/ox.js';
+import { BOOK_ID_RE, RESULTS, MODES, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer, NOTE_ID_RE, NOTE_MAX, cleanNote } from '../../public/ox.js';
 
 const MAX_BODY = 400_000;
 const FAIL_LIMIT_PER_IP = 10;   // 한 시간에 IP당 비밀번호 틀림 허용 횟수
@@ -145,6 +145,8 @@ const OX_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ox_answers (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
     num INTEGER NOT NULL, kind TEXT NOT NULL, answer TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (book, unit, step, num))`,
   `CREATE TABLE IF NOT EXISTS ox_modes (book TEXT PRIMARY KEY, mode TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ox_notes (id TEXT PRIMARY KEY, book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
+    num INTEGER NOT NULL, text TEXT NOT NULL, date TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
     role TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS account_sessions (token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
@@ -174,7 +176,7 @@ async function getState(env, request) {
   await ensureOx(env);
   const me = await whoAmI(env, request);
   const student = me?.role === 'student';
-  const [planRow, checkRows, accountRows, reqRows, oxSteps, oxMarks, oxBooks, keyed, oxModes] = await Promise.all([
+  const [planRow, checkRows, accountRows, reqRows, oxSteps, oxMarks, oxBooks, keyed, oxModes, oxNotes] = await Promise.all([
     env.DB.prepare('SELECT days, updated_at FROM plan WHERE id = 1').first(),
     env.DB.prepare('SELECT date, task_id, checked_at, checked_by FROM checks').all(),
     env.DB.prepare('SELECT name, role, created_at FROM accounts ORDER BY created_at').all(),
@@ -186,6 +188,8 @@ async function getState(env, request) {
     // 정답이 들어 있는 구분 목록과 마지막으로 바뀐 때 (정답 자체는 아님)
     env.DB.prepare('SELECT book, unit, step, COUNT(*) AS n, MAX(updated_at) AS v FROM ox_answers GROUP BY book, unit, step').raw(),
     env.DB.prepare('SELECT book, mode FROM ox_modes').raw(),
+    // 문제별 코멘트는 로그인한 계정(학생·부모님)에게만 (주소만 아는 사람에게는 안 보이게)
+    me ? env.DB.prepare('SELECT id, book, unit, step, num, text, date, at FROM ox_notes ORDER BY at').raw() : [],
   ]);
   const checks = {};
   const checkedBy = {};
@@ -205,7 +209,7 @@ async function getState(env, request) {
       createdAt: r.created_at, decidedAt: r.decided_at, decidedBy: r.decided_by || null,
     })),
     ox: {
-      books: oxBooks, steps: oxSteps, marks: oxMarks, modes: oxModes,
+      books: oxBooks, steps: oxSteps, marks: oxMarks, modes: oxModes, notes: oxNotes,
       keyed: keyed.map(([b, u, s, n]) => [b, u, s, n]),
       answersVersion: keyed.reduce((m, r) => Math.max(m, r[4] || 0), 0),
     },
@@ -377,7 +381,8 @@ async function cancelRequest(env, request, id) {
 /**
  * 수분감 기록 저장. 여러 변경을 한 번에 받는다.
  *   { t: 'step', book, unit, step, count, start }
- *   { t: 'mark', book, unit, step, num, round, res: 'O'|'T'|'X'|null(지우기), date }
+ *   { t: 'mark', book, unit, step, num, round, res: 'O'|'S'|'T'|'X'|null(지우기), date, ans? }
+ *   { t: 'note', id, book, unit, step, num, text, date }  문제별 코멘트 (학생 계정만), text: null이면 그 id를 지운다
  * 부모님 체크(checks)와는 다른 표에만 쓴다.
  */
 async function denyParentOx(env, request) {
@@ -418,6 +423,7 @@ async function saveBook(env, request) {
       env.DB.prepare('DELETE FROM ox_marks WHERE book LIKE ?').bind(like),
       env.DB.prepare('DELETE FROM ox_steps WHERE book LIKE ?').bind(like),
       env.DB.prepare('DELETE FROM ox_modes WHERE book LIKE ?').bind(like),
+      env.DB.prepare('DELETE FROM ox_notes WHERE book LIKE ?').bind(like),
     ]);
     return json({ ok: true });
   }
@@ -450,7 +456,16 @@ async function saveOx(env, request) {
   const t = today(env);
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   const stmts = [];
+  // 코멘트는 학생 계정만 남기고 지울 수 있다
+  if (changes.some((c) => c && c.t === 'note') && !(await isStudent(env, request))) {
+    fail(403, 'student_only', '코멘트는 학생 계정으로 로그인해야 남길 수 있어요.');
+  }
   for (const c of changes) {
+    if (c && c.t === 'note' && c.text == null) {
+      if (typeof c.id !== 'string' || !NOTE_ID_RE.test(c.id)) fail(400, 'bad_ox', '잘못된 요청이에요.');
+      stmts.push(env.DB.prepare('DELETE FROM ox_notes WHERE id = ?').bind(c.id));
+      continue;
+    }
     if (c && c.t === 'mode') {
       // 책 채점 방식: 'auto' 내 답 넣어 채점 | 'ox' ○✕만 찍기
       if (typeof c.book !== 'string' || !BOOK_ID_RE.test(c.book) || !MODES.includes(c.mode)) fail(400, 'bad_ox', '잘못된 요청이에요.');
@@ -488,6 +503,15 @@ async function saveOx(env, request) {
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE ? = 0 OR EXISTS (SELECT 1 FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = 0)`,
       ).bind(...key, c.round, c.res, c.date, now, c.ans == null ? null : normAnswer(c.ans), c.round, ...key));
+    } else if (c.t === 'note') {
+      const text = typeof c.text === 'string' ? cleanNote(c.text) : '';
+      if (typeof c.id !== 'string' || !NOTE_ID_RE.test(c.id) || !int(c.num, 1, 9999 + MAX_COUNT)) fail(400, 'bad_ox', '잘못된 요청이에요.');
+      if (!text) fail(400, 'bad_note', '코멘트 내용을 적어 주세요.');
+      if (text.length > NOTE_MAX) fail(400, 'bad_note', `코멘트는 ${NOTE_MAX}자까지 적을 수 있어요.`);
+      if (typeof c.date !== 'string' || !DATE_RE.test(c.date) || c.date > t) fail(400, 'bad_ox', '날짜가 잘못됐어요.');
+      // 같은 id로 다시 오면 (다시 보내기) 그대로 둔다
+      stmts.push(env.DB.prepare('INSERT OR IGNORE INTO ox_notes (id, book, unit, step, num, text, date, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(c.id, c.book, c.unit, c.step, c.num, text, c.date, now));
     } else {
       fail(400, 'bad_ox', '잘못된 요청이에요.');
     }

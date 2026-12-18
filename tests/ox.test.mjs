@@ -230,3 +230,19 @@ test('정답 넣는 도구: 객관식·단답형 읽기, SQL 만들기', async (
   assert.match(sql, /UPDATE ox_marks SET result = CASE WHEN ans = '12'/);
   assert.throws(() => toSql({ book: 'x', units: {} }), /책 id/);
 });
+
+test('문제별 코멘트: 쌓이고, 지우면 빠지고, 문제마다 따로', () => {
+  const raw = { notes: [['n1aaaa', 'sbg-algebra', 'a1', 1, 3, '첫 메모', '2027-01-05', 10]] };
+  const next = X.applyChanges(raw, [
+    { t: 'note', id: 'n2bbbb', book: 'sbg-algebra', unit: 'a1', step: 1, num: 3, text: '두 번째', date: '2027-01-06', at: 20 },
+    { t: 'note', id: 'n3cccc', book: 'sbg-algebra', unit: 'a1', step: 1, num: 4, text: '다른 문제', date: '2027-01-06', at: 30 },
+  ]);
+  const idx = X.buildIndex(next);
+  assert.deepEqual(X.notesOf(idx, 'sbg-algebra', 'a1', 1, 3).map((n) => n.text), ['첫 메모', '두 번째']);
+  assert.equal(X.notesOf(idx, 'sbg-algebra', 'a1', 1, 4).length, 1);
+  assert.deepEqual(X.notesOf(idx, 'sbg-algebra', 'a1', 1, 5), []);
+  const del = X.buildIndex(X.applyChanges(next, [{ t: 'note', id: 'n1aaaa', text: null }]));
+  assert.deepEqual(X.notesOf(del, 'sbg-algebra', 'a1', 1, 3).map((n) => n.text), ['두 번째']);
+  assert.equal(X.cleanNote('  부호 실수\r\n\n\n\n다시  '), '부호 실수\n\n다시');
+  assert.equal(X.cleanNote(null), '');
+});
