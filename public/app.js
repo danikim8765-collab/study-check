@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import { createOx } from './ox-ui.js';
+import { onProxy } from './morph.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -9,7 +10,7 @@ function h(tag, props, ...kids) {
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k.startsWith('on')) { (el.__on ||= {})[k.slice(2)] = v; el.addEventListener(k.slice(2), onProxy); }
     else if (k === 'value' || (k in el && typeof v !== 'string')) el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
   }

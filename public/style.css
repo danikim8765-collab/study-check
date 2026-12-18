@@ -547,10 +547,10 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
 .ox-pad-skip { margin-left: auto; border: 0; background: none; color: var(--primary); font-size: 13px; font-weight: 700; padding: 4px 2px; }
 .ox-pad-none { margin: 4px 6px 8px; font-size: 13px; color: var(--muted); }
 .ox-pad-buf {
-  text-align: center; font-size: 24px; font-weight: 800; letter-spacing: .04em; min-height: 40px; line-height: 40px;
+  text-align: center; font-size: 24px; font-weight: 800; letter-spacing: .04em; height: 40px; line-height: 40px; overflow: hidden;
   background: var(--fill); border-radius: 12px; font-variant-numeric: tabular-nums;
 }
-.ox-pad-buf .ph { font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.ox-pad-buf .ph { display: block; font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
 .ox-keys { display: grid; gap: 6px; }
 .ox-keys.c { grid-template-columns: repeat(5, 1fr); }
 .ox-keys.n { grid-template-columns: repeat(6, 1fr); }

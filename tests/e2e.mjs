@@ -817,8 +817,11 @@ try {
   await kid.click('.ox-chip:has-text("드릴 제로 1")');
   await kid.click('.ox-row:has-text("Ch.3")');
   await kid.waitForSelector('.ox-pad');
+  // 깜빡임 방지: 답을 넣어도 화면을 통째로 새로 만들지 않고, 입력판 높이도 그대로
+  await kid.evaluate(() => { const d = document.querySelector('.ox-dock'); d.__same = 1; window.__dockTop = d.getBoundingClientRect().top; });
   await kid.click('.ox-cell[data-num="2"]');
   await kid.click('.ox-keys.n .ox-key:text-is("5")');
+  assert.ok(await kid.evaluate(() => document.querySelector('.ox-dock').__same === 1 && document.querySelector('.ox-dock').getBoundingClientRect().top === window.__dockTop), '숫자를 누르면 입력판이 새로 만들어지거나 움직여요');
   await kid.click('.ox-key.ok');                                  // 2번: 5 → ✕ (정답 2)
   await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="2"]').className.includes('r-X'));
   await kid.click('.ox-cell[data-num="2"]');
@@ -827,6 +830,7 @@ try {
   await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="2"]').className.includes('r-S'));
   assert.equal(await kid.textContent('.ox-cell[data-num="2"] .mk'), '★');
   await kid.waitForSelector('.ox-save.ok');
+  assert.ok(await kid.evaluate(() => document.querySelector('.ox-dock').__same === 1), '저장하고 나서 화면을 통째로 다시 만들었어요');
   await kid.click('.ox-seg.dock button:has-text("표시 찍기")');
   assert.deepEqual(await kid.locator('.ox-brush').allTextContents(), ['✕틀림', '△반만', '★다시 맞힘', '○맞음', '⌫지우기']);
   await shot(kid, '25-star');
@@ -834,7 +838,7 @@ try {
   await kid.click('.ox-row:has-text("다시 볼 문제")');
   await kid.waitForSelector('.ox-rv:has-text("문제 · 2번")');
   assert.match(await kid.textContent('.ox-rv:has-text("문제 · 2번") .ox-hist'), /★/);
-  step('★: 틀렸다가 답을 다시 넣어 맞히면 ★, 다시 볼 문제에도 올라옴');
+  step('★: 틀렸다가 답을 다시 넣어 맞히면 ★, 다시 볼 문제에도 올라옴 (누르고 저장해도 화면이 깜빡이지 않음)');
 
   console.log('\nE2E 모두 통과');
 } finally {

@@ -3,6 +3,7 @@
 
 import * as L from './logic.js';
 import * as X from './ox.js';
+import { morph } from './morph.js';
 
 const QUEUE_KEY = 'studycheck.oxQueue';
 const BRUSHES = [
@@ -894,13 +895,17 @@ export function createOx(ctx) {
 
   // ---------- 바깥에 내보내는 것 ----------
 
+  let scrolledSel = '';
   function render(area) {
-    area.textContent = '';
     const screens = { home: homeScreen, unit: unitScreen, review: reviewScreen, days: daysScreen, edit: editScreen };
     const kids = (screens[ui.screen] || homeScreen)();
-    area.append(h('div', { class: `ox ox-${ui.screen}` }, kids));
-    // 고른 칸이 아래 입력판에 가려지면 위로 올린다
-    const cell = ui.screen === 'unit' && ui.sel && area.querySelector(`.ox-step[data-step="${ui.sel.step}"] .ox-cell.sel`);
+    // 통째로 갈아끼우지 않고 바뀐 곳만 고친다 (누를 때마다 깜빡이지 않게)
+    morph(area, h('div', null, h('div', { class: `ox ox-${ui.screen}` }, kids)));
+    // 고른 칸이 아래 입력판에 가려지면 위로 올린다 (칸이 바뀌었을 때만: 저장 후 다시 그릴 때 또 움직이지 않게)
+    const selKey = ui.screen === 'unit' && ui.sel ? `${ui.unit}:${ui.sel.step}:${ui.sel.num}` : '';
+    if (selKey === scrolledSel) return;
+    scrolledSel = selKey;
+    const cell = selKey && area.querySelector(`.ox-step[data-step="${ui.sel.step}"] .ox-cell.sel`);
     const dock = cell && area.querySelector('.ox-dock');
     if (cell && dock) {
       const r = cell.getBoundingClientRect();
