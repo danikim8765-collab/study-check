@@ -22,7 +22,7 @@ export const MARK_NAME = { O: '맞음', S: '다시 풀어 맞힘', T: '반만 �
 export const MAX_COUNT = 300;
 export const ID_RE = /^[a-z0-9-]{1,20}$/;
 export const SERIES_ID_RE = /^[a-z0-9]{1,12}$/;
-export const ANS_RE = /^[0-9]{1,4}$/;
+export const ANS_RE = /^[0-9]{1,4}(?:\.[0-9]{1,2})?$/; // 단답형 답: 정수 네 자리까지, 소수는 소수점 아래 두 자리까지 (24.75)
 export const NOTE_ID_RE = /^[a-z0-9]{6,24}$/;
 export const NOTE_MAX = 500; // 코멘트 한 개 글자 수
 export const CIRCLED = ['', '①', '②', '③', '④', '⑤'];
@@ -337,7 +337,7 @@ export function reviewedStats(idx, filter = null) {
 
 // ---------- 정답과 자동 채점 ----------
 
-/** 답을 비교하기 좋게: 앞의 0을 뗀다 ('007' → '7', '0' → '0') */
+/** 답을 비교하기 좋게: 앞의 0과 소수 끝의 0을 뗀다 ('007' → '7', '0' → '0', '24.50' → '24.5') */
 export function normAnswer(a) {
   const s = String(a ?? '').trim();
   return ANS_RE.test(s) ? String(Number(s)) : s;

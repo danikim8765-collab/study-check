@@ -388,8 +388,9 @@ export function createOx(ctx) {
     if (!key) return;
     if (key.kind === 'c') { if (/^[1-5]$/.test(k)) submitAnswer(b, u, k); return; }
     if (k === 'del') ui.buf = ui.buf.slice(0, -1);
-    else if (k === 'ok') { if (ui.buf) submitAnswer(b, u, ui.buf); return; }
-    else if (/^[0-9]$/.test(k) && ui.buf.length < 4) ui.buf += k;
+    else if (k === 'ok') { if (X.ANS_RE.test(ui.buf)) submitAnswer(b, u, ui.buf); return; }
+    else if (k === '.') { if (ui.buf && !ui.buf.includes('.')) ui.buf += '.'; }            // 소수점은 숫자 뒤에 한 번만
+    else if (/^[0-9]$/.test(k) && /^[0-9]{0,4}(\.[0-9]{0,2})?$/.test(ui.buf + k)) ui.buf += k; // 정수 4자리, 소수 2자리까지
     ctx.rerender();
   }
 
@@ -399,7 +400,7 @@ export function createOx(ctx) {
     const b = curBook();
     if (!ansMode(b, ui.unit)) return;
     const k = e.key === 'Enter' ? 'ok' : e.key === 'Backspace' ? 'del' : e.key;
-    if (/^([0-9]|ok|del)$/.test(k)) { e.preventDefault(); keyPress(b, ui.unit, k); }
+    if (/^([0-9.]|ok|del)$/.test(k)) { e.preventDefault(); keyPress(b, ui.unit, k); }
   });
 
   function answerPad(b, u) {
@@ -433,8 +434,9 @@ export function createOx(ctx) {
       box.append(h('div', { class: 'ox-pad-buf' }, ui.buf || h('span', { class: 'ph' }, '답을 눌러요')));
       box.append(h('div', { class: 'ox-keys n' },
         ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => h('button', { type: 'button', class: 'ox-key', onclick: () => press(d) }, d)),
+        h('button', { type: 'button', class: 'ox-key', 'aria-label': '소수점', onclick: () => press('.') }, '.'),
         h('button', { type: 'button', class: 'ox-key del', 'aria-label': '지우기', onclick: () => press('del') }, '⌫'),
-        h('button', { type: 'button', class: 'ox-key ok', disabled: !ui.buf, onclick: () => press('ok') }, '확인')));
+        h('button', { type: 'button', class: 'ox-key ok', disabled: !X.ANS_RE.test(ui.buf), onclick: () => press('ok') }, '확인')));
     }
     return box;
   }

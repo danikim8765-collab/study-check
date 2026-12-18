@@ -555,7 +555,7 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
 .ox-pad-buf .ph { display: block; font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
 .ox-keys { display: grid; gap: 6px; }
 .ox-keys.c { grid-template-columns: repeat(5, 1fr); }
-.ox-keys.n { grid-template-columns: repeat(6, 1fr); }
+.ox-keys.n { grid-template-columns: repeat(7, 1fr); }
 .ox-key {
   border: 0; border-radius: 12px; background: var(--fill); color: var(--text);
   font-size: 22px; font-weight: 700; min-height: 50px; font-variant-numeric: tabular-nums;
@@ -563,7 +563,7 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
 .ox-keys.n .ox-key { font-size: 19px; min-height: 44px; }
 .ox-key:active { background: var(--line); transform: scale(.96); }
 .ox-key.del { color: var(--sub); }
-.ox-key.ok { background: var(--primary); color: #fff; font-size: 15px; }
+.ox-key.ok { background: var(--primary); color: #fff; font-size: 15px; grid-column: span 2; }
 .ox-key.ok:disabled { opacity: .4; }
 .ox-keyhint b { font-size: 16px; }
 .ox-keyhint p { margin: 6px 0 12px; color: var(--muted); font-size: 14px; }

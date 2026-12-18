@@ -924,6 +924,30 @@ try {
   assert.equal(anonNote.status, 403);
   step('문제별 코멘트: 학생이 여러 개 남기고 지우기·되돌리기, 다시 볼 문제에도 보이고, 부모님은 보기만, 로그인 안 하면 안 보임');
 
+  // 47. 소수 정답 (24.75): 입력판에 소수점 키, 정수 4자리·소수 2자리까지, 소수점은 한 번만
+  importAnswers(null, { book: 'drillzero1-stats', units: { c4: { 1: { start: 1, answers: '24.75 7' } } } });
+  await kid.reload();
+  await kid.waitForSelector('#loading', { state: 'hidden' });
+  await kid.click('.tab[data-view=ox]');
+  await kid.click('.ox-chip:has-text("드릴 제로 1")');
+  await kid.click('.ox-row:has-text("Ch.4")');
+  await kid.waitForSelector('.ox-keys.n');
+  const dot = '.ox-keys.n .ox-key[aria-label="소수점"]';
+  const okBtn = '.ox-key.ok';
+  await kid.click(dot);                                             // 숫자 없이는 소수점이 안 들어감
+  assert.equal(await kid.locator('.ox-pad-buf .ph').count(), 1);
+  for (const d of ['2', '4']) await kid.click(`.ox-keys.n .ox-key:text-is("${d}")`);
+  await kid.click(dot);
+  await kid.click(dot);                                             // 두 번째 소수점은 무시
+  assert.equal((await kid.textContent('.ox-pad-buf')).trim(), '24.');
+  assert.equal(await kid.locator(okBtn).isDisabled(), true);        // 소수점 뒤가 비면 아직 못 보냄
+  for (const d of ['7', '5', '9']) await kid.click(`.ox-keys.n .ox-key:text-is("${d}")`);
+  assert.equal((await kid.textContent('.ox-pad-buf')).trim(), '24.75'); // 세 번째 소수 자리는 무시
+  await shot(kid, '29-decimal-pad');
+  await kid.click(okBtn);
+  await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="1"]').className.includes('r-O'));
+  step('소수 정답: 24.75 입력 → 맞음 (소수점 키, 자릿수 제한)');
+
   console.log('\nE2E 모두 통과');
 } finally {
   await browser.close();

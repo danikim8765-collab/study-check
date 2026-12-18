@@ -268,6 +268,29 @@ test('정답 자동 채점', () => {
   assert.deepEqual([...X.keyedSet([[A, 'a1', 1, 30]])], [[`${A}/a1/1`, 30]]);
 });
 
+test('소수 정답: 24.75 같은 답도 채점된다 (소수점 아래 두 자리까지)', async () => {
+  for (const ok of ['0', '7', '1234', '0.5', '24.75', '24.5', '007', '12.30']) assert.ok(X.ANS_RE.test(ok), ok);
+  for (const bad of ['', '.5', '24.', '24.755', '12345', '1.2.3', '-3', '3/4', '24,75', '1e3']) assert.ok(!X.ANS_RE.test(bad), bad);
+  assert.equal(X.normAnswer('24.75'), '24.75');
+  assert.equal(X.normAnswer('24.50'), '24.5');                                                // 끝의 0은 상관없음
+  assert.equal(X.normAnswer('012.5'), '12.5');
+  const ans = X.buildAnswers([[A, 'a1', 1, 1, 'n', '24.75']]);
+  const key = X.answerOf(ans, A, 'a1', 1, 1);
+  assert.equal(X.grade(key, '24.75'), 'O');
+  assert.equal(X.grade(key, '24.7'), 'X');
+  assert.equal(X.grade(key, '2475'), 'X');                                                    // 소수점을 빼먹으면 틀림
+  assert.equal(X.grade(key, '24.75', 'X'), 'S');                                              // 틀렸다가 다시 맞히면 ★
+  assert.equal(X.showAnswer('n', key.answer), '24.75');
+  const { parseAnswer, toSql } = await import('../tools/answers.mjs');
+  assert.deepEqual(parseAnswer('24.75'), { kind: 'n', answer: '24.75' });
+  assert.deepEqual(parseAnswer('24.50'), { kind: 'n', answer: '24.5' });
+  assert.throws(() => parseAnswer('24.755'), /읽을 수 없어요/);
+  assert.throws(() => parseAnswer('24, 75'), /읽을 수 없어요/);
+  const { sql } = toSql({ book: A, units: { a1: { 1: { answers: '⑤ 24.75 ②' } } } }, 1);
+  assert.match(sql, /VALUES \('sbg-algebra', 'a1', 1, 2, 'n', '24.75', 1\)/);
+  assert.match(sql, /UPDATE ox_marks SET result = CASE WHEN ans = '24.75'/);
+});
+
 test('정답 넣는 도구: 객관식·단답형 읽기, SQL 만들기', async () => {
   const { parseAnswer, toSql } = await import('../tools/answers.mjs');
   assert.deepEqual(parseAnswer('③'), { kind: 'c', answer: '3' });

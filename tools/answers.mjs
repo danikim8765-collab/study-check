@@ -12,7 +12,7 @@
 //       }
 //     }
 //   }
-//   ①~⑤ = 객관식, 숫자 = 단답형. 번호는 start부터 차례로 붙는다.
+//   ①~⑤ = 객관식, 숫자 = 단답형 (정수 네 자리까지, 24.75처럼 소수점 아래 두 자리까지도 됨). 번호는 start부터 차례로 붙는다.
 //   - = 정답을 넣을 수 없는 문제 (정답이 두 개 이상이라 앱의 숫자 하나 채점에 안 맞는 경우 등).
 //       번호 자리는 그대로 두고 정답만 비운다. 그 문제는 앱에서 '표시 찍기'로 기록한다.
 //
@@ -28,7 +28,7 @@ import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { BOOK_ID_RE, ID_RE, MAX_SECTIONS, MAX_COUNT, normAnswer } from '../public/ox.js';
+import { BOOK_ID_RE, ID_RE, MAX_SECTIONS, MAX_COUNT, ANS_RE, normAnswer } from '../public/ox.js';
 
 const CIRCLED = { '①': '1', '②': '2', '③': '3', '④': '4', '⑤': '5' };
 const q = (v) => (typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
@@ -41,8 +41,8 @@ export function parseAnswer(tok) {
   const t = String(tok).trim();
   if (t === NO_ANSWER) return null;
   if (CIRCLED[t]) return { kind: 'c', answer: CIRCLED[t] };
-  if (/^[0-9]{1,4}$/.test(t)) return { kind: 'n', answer: normAnswer(t) };
-  throw new Error(`정답을 읽을 수 없어요: '${t}' (객관식은 ①~⑤, 단답형은 숫자)`);
+  if (ANS_RE.test(t)) return { kind: 'n', answer: normAnswer(t) };
+  throw new Error(`정답을 읽을 수 없어요: '${t}' (객관식은 ①~⑤, 단답형은 숫자. 소수는 소수점 아래 두 자리까지)`);
 }
 
 export function toSql(file, now = Date.now()) {
