@@ -380,14 +380,24 @@ try {
   await kid.press('.ox-card:has-text("STEP 1") .ox-count input', 'Enter');
   await kid.waitForFunction(() => document.querySelectorAll('.ox-card:first-of-type .ox-cell, .ox-grid .ox-cell').length === 12);
   const cell = (n) => `.ox-cell[data-num="${n}"]`;
-  await kid.click(cell(3));                       // 기본 표시는 ✕
+  assert.match(await kid.getAttribute(cell(1), 'class'), /sel/);   // 처음엔 아직 안 찍은 첫 번호가 골라져 있음
+  assert.equal(await kid.locator('.ox-brush.b-E').isDisabled(), true);
+  await kid.click(cell(3));                       // 번호 먼저 고르고
+  await kid.click('.ox-brush.b-X');               // 표시 누르면 저장 → 다음 번호로
+  await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="4"]').classList.contains('sel'));
+  assert.match(await kid.getAttribute(cell(3), 'class'), /r-X/);
+  assert.match(await kid.textContent('.ox-markpad .ox-pad-head'), /4번/);
   await kid.click(cell(7));
-  await kid.click('.ox-brush.b-T');
+  await kid.click('.ox-brush.b-X');
   await kid.click(cell(5));
+  await kid.click('.ox-brush.b-T');
+  await kid.click(cell(9));
   await kid.click('.ox-brush.b-X');
   await kid.click(cell(9));
-  await kid.click(cell(9));                       // 같은 표시 한 번 더 → 지워짐
+  assert.match(await kid.getAttribute('.ox-brush.b-X', 'class'), /on/); // 지금 표시가 켜져 보임
+  await kid.click('.ox-brush.b-E');               // 지우기
   assert.match(await kid.getAttribute(cell(9), 'class'), /r-none/);
+  assert.match(await kid.getAttribute(cell(9), 'class'), /sel/);    // 지우면 그 번호에 그대로
   await kid.fill('.ox-fill input', '10');
   await kid.press('.ox-fill input', 'Enter');
   await kid.click('text=빈칸 ○로 채우기');
@@ -501,6 +511,8 @@ try {
   await kid.fill('.ox-step[data-step="2"] .ox-count input', '4');
   await kid.press('.ox-step[data-step="2"] .ox-count input', 'Enter');
   await kid.click('.ox-step[data-step="2"] .ox-cell[data-num="2"]');
+  await kid.click('.ox-brush.b-X');
+  await kid.waitForSelector('.ox-step[data-step="2"] .ox-cell.sel[data-num="3"]');
   await kid.waitForSelector('.ox-save.ok');
   await kid.click('.ox-back');
   assert.match(await kid.textContent('.ox-row:has-text("다시 볼 문제")'), /1문제/);
@@ -600,9 +612,9 @@ try {
 
   // 34. 표시 찍기로 △ (맞았지만 헷갈림), 내 답은 남음
   await kid.click('.ox-seg.dock button:has-text("표시 찍기")');
-  await kid.click('.ox-brush.b-T');
   await kid.click('.ox-step[data-step="1"] .ox-cell[data-num="1"]');
-  assert.equal(await cls1(), 'T O X X O');
+  await kid.click('.ox-brush.b-T');
+  assert.equal(await cls1(), 'T O* X X O'); // 찍고 나면 다음 번호(2번)로
   await kid.waitForSelector('.ox-save.ok');
   step('학생: 표시 찍기로 △ 바꾸기');
 

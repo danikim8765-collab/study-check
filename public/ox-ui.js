@@ -42,7 +42,7 @@ export function createOx(ctx) {
     unit: null,
     date: null,              // 기록하는 날 (null = 오늘)
     from: null,              // 할 일 화면에서 왔으면 그 날짜
-    brush: 'X',
+    markSel: null,           // 표시 찍기: 고른 문제 { unit, step, num }
     fillTo: {},
     draft: null,             // 책 추가·고치기 중인 내용
     confirmDelete: false,
@@ -300,18 +300,29 @@ export function createOx(ctx) {
 
   // ---------- 단원: 번호 칸에 찍기 ----------
 
-  function tapCell(b, u, s, n) {
+  // 번호를 먼저 고르고, 아래에서 표시를 누른다 → 저장하고 다음 번호로
+  const markSel = () => (ui.markSel && ui.markSel.unit === ui.unit ? ui.markSel : null);
+
+  function selectMark(s, n) {
+    ui.markSel = { unit: ui.unit, step: s, num: n };
+    ctx.rerender();
+  }
+
+  function applyMark(b, u, res) {
     if (readOnly()) return;
+    const sel = markSel();
+    if (!sel) { ctx.toast('번호를 먼저 눌러요.'); return; }
+    const { step: s, num: n } = sel;
     const p = X.problem(idx, b, u, s, n);
-    const cur = p ? p.tries[0].res : '';
-    const clear = !ui.brush || cur === ui.brush;
-    if (clear) {
+    if (!res) {
       if (!p) return;
       if (p.tries.length > 1 && !window.confirm(`${n}번은 다시 본 기록이 있어요. 지우면 그 기록도 같이 지워져요. 지울까요?`)) return;
       change([{ t: 'mark', book: b, unit: u, step: s, num: n, round: 0, res: null }]);
       return;
     }
-    change([{ t: 'mark', book: b, unit: u, step: s, num: n, round: 0, res: ui.brush, date: p ? p.tries[0].date : recDate(), ans: p ? p.tries[0].ans : null }]);
+    const next = nextCell(b, u, s, n, { all: true });
+    ui.markSel = next ? { unit: u, ...next } : sel; // 마지막 번호면 그대로
+    change([{ t: 'mark', book: b, unit: u, step: s, num: n, round: 0, res, date: p ? p.tries[0].date : recDate(), ans: p ? p.tries[0].ans : null }]);
   }
 
   // ---------- 정답 자동 채점 ----------
@@ -334,12 +345,12 @@ export function createOx(ctx) {
     ctx.rerender();
   }
 
-  /** 다음 문제로: 같은 구분의 다음 번호, 없으면 다음 구분의 첫 번호 */
-  function nextCell(b, u, s, n) {
+  /** 다음 문제로: 같은 구분의 다음 번호, 없으면 다음 구분의 첫 번호 (all: 정답 없는 구분도) */
+  function nextCell(b, u, s, n, { all = false } = {}) {
     const steps = X.stepNos(b);
     for (let i = steps.indexOf(s); i < steps.length; i++) {
       const st = steps[i];
-      if (!isKeyed(b, u, st)) continue;
+      if (!all && !isKeyed(b, u, st)) continue;
       const nums = X.stepNums(X.stepInfo(idx, b, u, st));
       const next = st === s ? nums.find((x) => x > n) : nums[0];
       if (next != null) return { step: st, num: next };
@@ -347,9 +358,9 @@ export function createOx(ctx) {
     return null;
   }
 
-  function firstOpen(b, u) {
+  function firstOpen(b, u, { all = false } = {}) {
     for (const s of X.stepNos(b)) {
-      if (!isKeyed(b, u, s)) continue;
+      if (!all && !isKeyed(b, u, s)) continue;
       const n = X.stepNums(X.stepInfo(idx, b, u, s)).find((x) => !X.problem(idx, b, u, s, x));
       if (n != null) return { step: s, num: n };
     }
@@ -488,7 +499,7 @@ export function createOx(ctx) {
 
     const answering = ansMode(b, u) && isKeyed(b, u, s);
     const noting = noteMode();
-    const nsel = noting ? noteSel() : null;
+    const nsel = noting ? noteSel() : ansMode(b, u) ? null : markSel();
     const grid = h('div', { class: 'ox-grid' });
     for (const n of X.stepNums(info)) {
       const p = X.problem(idx, b, u, s, n);
@@ -510,7 +521,11 @@ export function createOx(ctx) {
         ? h('div', { class: `ox-cell r-${res || 'none'}`, 'aria-label': label }, inner)
         : h('button', {
           class: `ox-cell r-${res || 'none'}${selCls}`, type: 'button', 'aria-label': label, 'data-num': n,
-          onclick: () => (noting ? selectNote(s, n) : answering ? selectCell(s, n) : tapCell(b, u, s, n)),
+          onclick: () => {
+            if (noting) selectNote(s, n);
+            else if (answering) selectCell(s, n);
+            else { if (ansMode(b, u)) ui.mode = 'mark'; selectMark(s, n); } // 정답 없는 구분은 표시 찍기로
+          },
         }, inner));
     }
     card.append(grid);
@@ -556,6 +571,14 @@ export function createOx(ctx) {
     const answering = ansMode(b, u);
     if (answering && ui.sel && !isKeyed(b, u, ui.sel.step)) ui.sel = null;
     if (answering && !ui.sel && !ui.last) ui.sel = firstOpen(b, u); // 처음 들어오면 아직 안 넣은 첫 문제부터
+    if (!ro && !answering && !noteMode()) {
+      // 표시 찍기도 아직 안 찍은 첫 번호부터 (문제 수를 줄여서 없어진 번호면 다시)
+      const ms = markSel();
+      if (!ms || ms.num >= X.stepInfo(idx, b, u, ms.step).start + X.stepInfo(idx, b, u, ms.step).count) {
+        const f = firstOpen(b, u, { all: true });
+        ui.markSel = f ? { unit: u, ...f } : null;
+      }
+    }
     for (const s of X.stepNos(b)) out.push(stepCard(b, u, s));
     if (ro) {
       out.push(h('p', { class: 'ox-note' }, 'O/X는 학생이 직접 기록해요. 부모님 모드에서는 볼 수만 있어요.'));
@@ -566,7 +589,7 @@ export function createOx(ctx) {
       ? '번호를 누르고 아래에 코멘트를 남겨요. 여러 개 쌓을 수 있고, 다시 볼 문제에서도 같이 보여요.'
       : answering
         ? '번호를 누르고 아래에서 내 답을 누르면 바로 채점돼요. 반만 맞았거나 풀다 만 문제는 "표시 찍기"에서 △로 바꿔요.'
-        : '아래에서 표시를 고르고 번호를 누르세요. 같은 표시를 한 번 더 누르면 지워져요. 누르는 대로 바로 저장돼요.'));
+        : '번호를 누르고 아래에서 표시를 누르면 바로 저장되고 다음 번호로 넘어가요.'));
     const dock = h('div', { class: 'ox-dock' });
     const modes = [...(canAnswer(b, u) ? [{ id: 'ans', label: '내 답 넣기' }] : []), { id: 'mark', label: '표시 찍기' }, { id: 'note', label: '코멘트' }];
     dock.append(seg(modes, modes.some((m) => m.id === ui.mode) ? ui.mode : 'mark', (id) => {
@@ -580,15 +603,33 @@ export function createOx(ctx) {
     } else if (noting) {
       dock.append(notePanel(b, u));
     } else {
-      dock.append(h('div', { class: 'ox-brushbar', role: 'radiogroup', 'aria-label': '찍을 표시' },
-        BRUSHES.map((br) => h('button', {
-          type: 'button', role: 'radio', class: `ox-brush${ui.brush === br.res ? ' on' : ''} b-${br.res || 'E'}`,
-          'aria-checked': ui.brush === br.res ? 'true' : 'false',
-          onclick: () => { ui.brush = br.res; ctx.rerender(); },
-        }, h('span', { class: 'ox-brush-mk' }, br.res ? X.MARK[br.res] : '⌫'), h('span', null, br.label)))));
+      dock.append(markPad(b, u));
     }
     out.push(dock);
     return out;
+  }
+
+  /** 표시 찍기 판: 고른 번호 + 표시 버튼 */
+  function markPad(b, u) {
+    const sel = markSel();
+    const p = sel ? X.problem(idx, b, u, sel.step, sel.num) : null;
+    const cur = p ? p.tries[0].res : '';
+    const head = sel
+      ? h('div', { class: 'ox-pad-head' },
+        h('b', null, `${stepName(b, sel.step)} · ${sel.num}번`),
+        cur ? h('span', { class: 'ox-pad-last' }, '지금 ', markEl(cur, 'sm')) : null,
+        h('button', { type: 'button', class: 'ox-pad-skip', onclick: () => {
+          const next = nextCell(b, u, sel.step, sel.num, { all: true });
+          if (next) selectMark(next.step, next.num);
+        } }, '건너뛰기 ›'))
+      : h('div', { class: 'ox-pad-head' }, h('span', null, '번호를 누르면 표시를 찍을 수 있어요'));
+    return h('div', { class: 'ox-markpad' }, head,
+      h('div', { class: 'ox-brushbar', role: 'group', 'aria-label': '찍을 표시' },
+        BRUSHES.map((br) => h('button', {
+          type: 'button', class: `ox-brush${sel && cur === br.res && br.res ? ' on' : ''} b-${br.res || 'E'}`,
+          disabled: !sel || (!br.res && !cur),
+          onclick: () => applyMark(b, u, br.res),
+        }, h('span', { class: 'ox-brush-mk' }, br.res ? X.MARK[br.res] : '⌫'), h('span', null, br.label)))));
   }
 
   // ---------- 문제별 코멘트 (학생만 남김) ----------
@@ -1027,7 +1068,7 @@ export function createOx(ctx) {
     // 통째로 갈아끼우지 않고 바뀐 곳만 고친다 (누를 때마다 깜빡이지 않게)
     morph(area, h('div', null, h('div', { class: `ox ox-${ui.screen}` }, kids)));
     // 고른 칸이 아래 입력판에 가려지면 위로 올린다 (칸이 바뀌었을 때만: 저장 후 다시 그릴 때 또 움직이지 않게)
-    const cur = ui.screen !== 'unit' ? null : noteMode() ? noteSel() : ui.sel;
+    const cur = ui.screen !== 'unit' ? null : noteMode() ? noteSel() : ansMode(curBook(), ui.unit) ? ui.sel : markSel();
     const selKey = cur ? `${ui.mode}:${ui.unit}:${cur.step}:${cur.num}` : '';
     if (selKey === scrolledSel) return;
     scrolledSel = selKey;
