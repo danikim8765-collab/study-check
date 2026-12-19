@@ -39,6 +39,33 @@ const SBG_ALGEBRA = [
   { id: 'a12', name: '주제12 수학적 귀납법' },
 ];
 
+// 수분감 미적분Ⅰ: 대수처럼 목차의 '주제' 하나가 단원 하나. 주제9(최고난도)는 STEP 2에만 있다.
+const SBG_CALC1 = [
+  { id: 'm01', name: '주제1 함수의 극한과 부정형의 계산' },
+  { id: 'm02', name: '주제2 여러 가지 함수의 연속' },
+  { id: 'm03', name: '주제3 미분계수와 도함수, 접선의 방정식' },
+  { id: 'm04', name: '주제4 다항함수의 해석' },
+  { id: 'm05', name: '주제5 여러 가지 함수의 미분가능' },
+  { id: 'm06', name: '주제6 정적분과 넓이' },
+  { id: 'm07', name: '주제7 부정적분은 함수다' },
+  { id: 'm08', name: '주제8 속도와 가속도 그리고 거리' },
+  { id: 'm09', name: '주제9 최고난도' },
+];
+
+// 수분감 확률과 통계: 주제0(순열과 조합)부터 주제9까지. STEP 1·2 모두 주제마다 정답표가 있다.
+const SBG_STATS = [
+  { id: 's00', name: '주제0 순열과 조합' },
+  { id: 's01', name: '주제1 경우의 수' },
+  { id: 's02', name: '주제2 이항정리와 이항계수의 성질' },
+  { id: 's03', name: '주제3 확률의 계산' },
+  { id: 's04', name: '주제4 조건부확률' },
+  { id: 's05', name: '주제5 사건의 독립과 종속' },
+  { id: 's06', name: '주제6 이산확률변수와 이항분포' },
+  { id: 's07', name: '주제7 연속확률변수와 정규분포' },
+  { id: 's08', name: '주제8 표본의 추출과 모평균의 추정' },
+  { id: 's09', name: '주제9 모비율의 추정' },
+];
+
 // 드릴 제로 1·2 확률과 통계 (두 권의 단원 구성이 같다)
 const DRILLZERO_STATS = [
   { id: 'c1', name: 'Ch.1 경우의 수' },
@@ -51,7 +78,7 @@ const DRILLZERO_STATS = [
 ];
 
 export const SERIES = [
-  { id: 'sbg', name: '수분감', match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: SBG_ALGEBRA, calc1: [], stats: [] } },
+  { id: 'sbg', name: '수분감', match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: SBG_ALGEBRA, calc1: SBG_CALC1, stats: SBG_STATS } },
   { id: 'neuron', name: '뉴런', match: ['뉴런'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] } },
   { id: 'synapse', name: '시냅스', match: ['시냅스'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] } },
   {

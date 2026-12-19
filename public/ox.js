@@ -114,7 +114,7 @@ export function matchBook(...texts) {
 /**
  * 할 일 글에서 그 책의 단원 찾기 (없으면 null).
  * 단원 이름이 들어 있거나 ('확률의 계산'), 번호로 적었으면 ('Ch.3', 'Chapter 3', '챕터 3', '주제 3', '3단원', '3장') 그 단원.
- * 번호는 목차 순서다. '2~3단원'처럼 범위면 앞 번호.
+ * 번호는 단원 이름 앞 번호(주제3, Ch.3)가 있으면 그것, 없으면 목차 순서다. '2~3단원'처럼 범위면 앞 번호.
  */
 export function matchUnit(book, ...texts) {
   const units = bookInfo(book)?.units || [];
@@ -128,7 +128,11 @@ export function matchUnit(book, ...texts) {
   if (named.length) return named[0].u.id;
   const m = raw.match(/(?:chapter|ch|챕터|주제)\s*\.?\s*(\d{1,2})(?!\d)/i)
     || raw.match(/(?<!\d)(\d{1,2})\s*(?:[~\-–]\s*\d{1,2}\s*)?(?:단원|챕터|장)/);
-  const n = m ? Number(m[1]) : 0;
+  if (!m) return null;
+  const n = Number(m[1]);
+  // 이름 앞에 번호가 붙은 단원(주제0 순열과 조합, Ch.3 …)이면 그 번호로 찾는다 (주제0부터 시작하는 책이 있어서)
+  const byName = units.find((u) => Number(u.name.match(/^\s*(?:chapter|ch|주제)\s*\.?\s*(\d+)/i)?.[1] ?? -1) === n);
+  if (byName) return byName.id;
   return n >= 1 && n <= units.length ? units[n - 1].id : null;
 }
 

@@ -4,14 +4,13 @@ import * as X from '../public/ox.js';
 import { SERIES } from '../public/books.js';
 
 // 테스트용 단원을 넣는다 (수분감 대수는 실제 목차를 따로 꺼내 두고, 아래 withRealSbg 안에서만 쓴다)
-const REAL_SBG_ALGEBRA = SERIES[0].units.algebra;
-const TEST_SBG_ALGEBRA = [{ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' }];
-SERIES[0].units.algebra = TEST_SBG_ALGEBRA;
+const REAL_SBG = { ...SERIES[0].units };
+const TEST_SBG = { algebra: [{ id: 'a1', name: '지수와 로그' }, { id: 'a2', name: '삼각함수' }], calc1: [], stats: [{ id: 's1', name: '경우의 수' }] };
+Object.assign(SERIES[0].units, TEST_SBG);
 function withRealSbg(fn) {
-  SERIES[0].units.algebra = REAL_SBG_ALGEBRA;
-  try { fn(); } finally { SERIES[0].units.algebra = TEST_SBG_ALGEBRA; }
+  Object.assign(SERIES[0].units, REAL_SBG);
+  try { fn(); } finally { Object.assign(SERIES[0].units, TEST_SBG); }
 }
-SERIES[0].units.stats.push({ id: 's1', name: '경우의 수' });
 SERIES[1].units.algebra.push({ id: 'n1', name: '지수' });
 
 const A = 'sbg-algebra';
@@ -45,10 +44,19 @@ test('기본 책: 수분감·뉴런·시냅스는 대수·미적Ⅰ·확통, 드
   assert.deepEqual(X.sectionsOf('drillzero2-stats'), ['문제']);
   assert.deepEqual(X.bookInfo('drillzero2-stats').units.map((u) => u.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7']);
   assert.equal(X.bookInfo('drillzero2-algebra'), null);
-  // 수분감 대수는 목차의 주제 12개가 단원 (a01~a12), 미적·확통은 아직 준비 중
+  // 수분감 대수는 목차의 주제 12개가 단원 (a01~a12), 미적Ⅰ은 주제1~9 (m01~m09), 확통은 주제0~9 (s00~s09)
   withRealSbg(() => {
     assert.deepEqual(X.bookInfo('sbg-algebra').units.map((u) => u.id), Array.from({ length: 12 }, (_, i) => `a${String(i + 1).padStart(2, '0')}`));
     assert.equal(X.bookInfo('sbg-algebra').units[11].name, '주제12 수학적 귀납법');
+    assert.deepEqual(X.bookInfo('sbg-calc1').units.map((u) => u.id), Array.from({ length: 9 }, (_, i) => `m${String(i + 1).padStart(2, '0')}`));
+    assert.equal(X.bookInfo('sbg-calc1').units[8].name, '주제9 최고난도');
+    assert.deepEqual(X.bookInfo('sbg-stats').units.map((u) => u.id), Array.from({ length: 10 }, (_, i) => `s${String(i).padStart(2, '0')}`));
+    // 주제0부터 시작하니까 '주제 3'은 목차 순서(4번째)가 아니라 이름의 번호로 찾는다
+    assert.equal(X.matchUnit('sbg-stats', '수분감 확통 주제 3'), 's03');
+    assert.equal(X.matchUnit('sbg-stats', '수분감 확통 주제0'), 's00');
+    assert.equal(X.matchUnit('sbg-stats', '수분감 확통 조건부확률'), 's04');
+    assert.equal(X.matchUnit('sbg-calc1', '수분감 미적 주제 4'), 'm04');
+    assert.equal(X.matchUnit('sbg-algebra', '수분감 대수 주제 8'), 'a08');
   });
   assert.equal(X.bookInfo('sbg-calc1').units.length, 0);
   assert.equal(X.bookInfo('sbg-stats').units.length, 1); // (이 테스트 파일이 넣은 테스트용 단원)
@@ -118,7 +126,7 @@ test('수분감 대수: 주제 번호·이름으로 단원 알아보기', () => 
   assert.equal(X.matchUnit(B, '수분감 대수 삼각함수의 도형 활용'), 'a07');
   assert.equal(X.matchUnit(B, '수분감 대수 주제 13'), null);                                  // 없는 주제
   assert.equal(X.matchUnit(B, '수분감 대수 STEP 1'), null);                                   // 단원 모름 → 책 첫 화면
-  assert.equal(X.matchUnit('sbg-calc1', '수분감 미적 주제1'), null);                         // 단원 목록이 없는 책
+  assert.equal(X.matchUnit('neuron-calc1', '뉴런 미적 주제1'), null);                         // 단원 목록이 없는 책
 }));
 
 test('책마다 채점 방식: 기본은 auto, 바꾼 것은 덮어쓰기', () => {
