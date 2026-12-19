@@ -54,6 +54,8 @@ test('기본 책: 수분감·뉴런·시냅스는 대수·미적Ⅰ·확통, 드
     // 주제0부터 시작하니까 '주제 3'은 목차 순서(4번째)가 아니라 이름의 번호로 찾는다
     assert.equal(X.matchUnit('sbg-stats', '수분감 확통 주제 3'), 's03');
     assert.equal(X.matchUnit('sbg-stats', '수분감 확통 주제0'), 's00');
+    assert.equal(X.matchUnit('sbg-stats', '수분감 확통 주제 10'), null);                       // 없는 주제 (목차 순서로 주제9를 잡으면 안 됨)
+    assert.equal(X.matchUnit('sbg-calc1', '수분감 미적 주제0'), null);
     assert.equal(X.matchUnit('sbg-stats', '수분감 확통 조건부확률'), 's04');
     assert.equal(X.matchUnit('sbg-calc1', '수분감 미적 주제 4'), 'm04');
     assert.equal(X.matchUnit('sbg-algebra', '수분감 대수 주제 8'), 'a08');

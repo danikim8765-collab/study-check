@@ -131,8 +131,8 @@ export function matchUnit(book, ...texts) {
   if (!m) return null;
   const n = Number(m[1]);
   // 이름 앞에 번호가 붙은 단원(주제0 순열과 조합, Ch.3 …)이면 그 번호로 찾는다 (주제0부터 시작하는 책이 있어서)
-  const byName = units.find((u) => Number(u.name.match(/^\s*(?:chapter|ch|주제)\s*\.?\s*(\d+)/i)?.[1] ?? -1) === n);
-  if (byName) return byName.id;
+  const numOf = (u) => Number(u.name.match(/^\s*(?:chapter|ch|주제)\s*\.?\s*(\d+)/i)?.[1] ?? -1);
+  if (units.some((u) => numOf(u) >= 0)) return units.find((u) => numOf(u) === n)?.id ?? null; // 번호 붙은 단원이면 번호로만 (없는 번호는 null)
   return n >= 1 && n <= units.length ? units[n - 1].id : null;
 }
 
