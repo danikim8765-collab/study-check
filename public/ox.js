@@ -396,9 +396,12 @@ export function cleanSeries(input, { others = allSeries(), newId } = {}) {
   const subjects = SUBJECTS.map((s) => s.id).filter((id) => Array.isArray(input.subjects) && input.subjects.includes(id));
   if (!subjects.length) return { error: '과목을 하나 이상 골라 주세요.' };
 
+  // 기록은 구분 '순서'에 붙어 있어서, 가운데 빈 칸을 걸러내면 뒤 구분의 기록이 앞으로 밀린다 → 끝의 빈 칸만 버리고 가운데 빈 칸은 오류
   const sections = (Array.isArray(input.sections) ? input.sections : [])
-    .map((x) => String(x ?? '').trim().replace(/\s+/g, ' ')).filter(Boolean);
+    .map((x) => String(x ?? '').trim().replace(/\s+/g, ' '));
+  while (sections.length && !sections[sections.length - 1]) sections.pop();
   if (!sections.length) return { error: '구분을 하나 이상 적어 주세요. (예: STEP 1)' };
+  if (sections.some((x) => !x)) return { error: '가운데에 비어 있는 구분 이름이 있어요. 이름을 적어 주세요. (맨 끝 구분만 뺄 수 있어요)' };
   if (sections.length > MAX_SECTIONS) return { error: `구분은 ${MAX_SECTIONS}개까지예요.` };
   if (sections.some((x) => x.length > SECTION_MAX)) return { error: `구분 이름은 ${SECTION_MAX}자 이내로 적어 주세요.` };
 

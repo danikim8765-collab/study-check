@@ -93,20 +93,44 @@ export function createOx(ctx) {
     saving = true;
     ctx.bump();
     const batch = queue.slice(0, 600);
+    const payload = (list) => ({ changes: list.map(({ at, ...c }) => c) });
+    const transient = (e) => e.status === 0 || e.status >= 500;
     let retry = false;
     try {
-      await ctx.api('ox', { changes: batch.map(({ at, ...c }) => c) });
+      await ctx.api('ox', payload(batch));
       queue.splice(0, batch.length);
       saveError = '';
     } catch (e) {
       console.error(e);
-      if (e.status === 0 || e.status >= 500) {
+      if (transient(e)) {
         saveError = '저장하지 못했어요. 인터넷이 연결되면 다시 저장할게요.';
         retry = true;
-      } else {
+      } else if (batch.length === 1) {
         // 서버가 거절한 기록은 버린다 (계속 막혀 있지 않게)
-        queue.splice(0, batch.length);
+        queue.splice(0, 1);
         ctx.toast(e.message || '기록을 저장하지 못했어요.');
+      } else {
+        // 서버는 묶음 전체를 한 번에 검사해서 한 건만 틀려도 전부 거절한다 → 한 건씩 보내서 거절된 것만 버린다
+        let done = 0;
+        let dropped = 0;
+        let msg = '';
+        for (const c of batch) {
+          try {
+            await ctx.api('ox', payload([c]));
+          } catch (e2) {
+            if (transient(e2)) {
+              saveError = '저장하지 못했어요. 인터넷이 연결되면 다시 저장할게요.';
+              retry = true;
+              break;
+            }
+            dropped++;
+            msg ||= e2.message;
+          }
+          done++;
+        }
+        queue.splice(0, done); // 보낸 것(저장됨 + 거절돼서 버린 것)만 뺀다. 못 보낸 나머지는 남겨서 다시 보낸다
+        if (!retry) saveError = '';
+        if (dropped) ctx.toast(`${dropped}건은 저장되지 않았어요. ${msg || ''}`.trim(), 3500);
       }
     }
     saveQueue();

@@ -235,6 +235,9 @@ test('추가한 책 검사', () => {
   assert.match(err({ sections: [] }), /구분/);
   assert.match(err({ sections: ['1', '2', '3', '4', '5', '6', '7'] }), /6개/);
   assert.match(err({ name: 'x'.repeat(21) }), /20자/);
+  // 가운데 빈 구분을 걸러내면 뒤 구분의 기록이 앞으로 밀리므로 오류. 끝의 빈 칸만 버린다
+  assert.match(err({ sections: ['A', '', 'C'] }), /비어 있는 구분/);
+  assert.deepEqual(X.cleanSeries({ name: '쎈', subjects: ['algebra'], sections: ['A', 'B', ' ', ''] }, { newId }).value.sections, ['A', 'B']);
 });
 
 test('표시 4가지: ○ 맞음, ★ 다시 풀어 맞힘, △ 반만, ✕ 틀림', () => {

@@ -359,16 +359,34 @@ async function decideRequest(env, request, id) {
   if (!['approved', 'rejected'].includes(status)) fail(400, 'bad_status', '잘못된 요청이에요.');
   const req = await loadPendingRequest(env, id);
   const now = Date.now();
-  const stmts = [
-    env.DB.prepare("UPDATE requests SET status = ?, decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(status, now, me.name, id),
-  ];
-  if (status === 'approved') {
-    const next = applyRequest(await loadPlan(env), req);
-    stmts.push(env.DB.prepare(
-      'INSERT INTO plan (id, days, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET days = excluded.days, updated_at = excluded.updated_at',
-    ).bind(JSON.stringify(next), now));
+  if (status === 'rejected') {
+    const res = await env.DB.prepare("UPDATE requests SET status = ?, decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'")
+      .bind(status, now, me.name, id).run();
+    if (!res.meta.changes) fail(409, 'not_pending', '이미 처리된 요청이에요.');
+    return json({ ok: true });
   }
-  await env.DB.batch(stmts); // 한꺼번에 처리 (중간에 실패하면 아무것도 안 바뀜)
+  // 승인: 진도표를 읽은 뒤 다른 요청이 먼저 반영됐거나(진도표 버전이 달라짐) 이 요청이 이미 처리됐으면 아무것도 바꾸지 않는다.
+  //   1) 요청 상태를 바꾸는 문장이 조건(대기 중 + 진도표 그대로)을 확인하고
+  //   2) 진도표는 '1)이 실제로 바뀌었을 때만' 쓴다. 두 문장은 한 묶음이라 중간에 다른 요청이 끼어들 수 없다.
+  const planRow = await env.DB.prepare('SELECT days, updated_at FROM plan WHERE id = 1').first();
+  const base = planRow ? JSON.parse(planRow.days) : {};
+  const version = planRow ? planRow.updated_at : 0;
+  const next = applyRequest(base, req);
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ?
+       WHERE id = ? AND status = 'pending' AND COALESCE((SELECT updated_at FROM plan WHERE id = 1), 0) = ?`,
+    ).bind(now, me.name, id, version),
+    env.DB.prepare(
+      `INSERT INTO plan (id, days, updated_at)
+       SELECT 1, ?, ? WHERE EXISTS (SELECT 1 FROM requests WHERE id = ? AND status = 'approved' AND decided_at = ?)
+       ON CONFLICT(id) DO UPDATE SET days = excluded.days, updated_at = excluded.updated_at`,
+    ).bind(JSON.stringify(next), now, id, now),
+  ]);
+  if (!results[0].meta.changes) {
+    await loadPendingRequest(env, id); // 이미 처리됐으면 여기서 not_pending
+    fail(409, 'plan_changed', '그사이 진도표가 바뀌었어요. 새로고침하고 내용을 다시 보고 승인해 주세요.');
+  }
   return json({ ok: true });
 }
 
