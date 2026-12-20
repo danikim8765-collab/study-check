@@ -76,7 +76,8 @@ export function nextHint({ total, done }) {
   if (total === 0) return '';
   if (done === total) return '전부 완료! 1만 원 적립';
   const needPartial = Math.ceil((total * PARTIAL_PERCENT) / 100) - done;
-  if (needPartial > 0) return `${needPartial}개 더 체크되면 5천 원`;
+  // 80%에 닿으려면 전부 해야 하는 날(할 일 4개 이하)은 5천 원 단계가 없다 → 곧바로 1만 원 안내
+  if (needPartial > 0 && needPartial < total - done) return `${needPartial}개 더 체크되면 5천 원`;
   return `${total - done}개 더 체크되면 1만 원`;
 }
 

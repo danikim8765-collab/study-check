@@ -72,6 +72,7 @@ function getToken() {
 }
 function setToken(t) {
   try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch { /* 저장 불가 */ }
+  mutationSeq++; // 로그인·로그아웃 전에 보낸 요청의 응답은 옛날 계정의 것이라 버린다
 }
 
 class ApiError extends Error {
@@ -129,9 +130,14 @@ function refresh() {
   if (refreshing) return refreshing;
   refreshing = (async () => {
     try {
-      const seq = mutationSeq;
-      const data = await api('state');
-      if (seq !== mutationSeq) { setTimeout(refresh, 300); return; }
+      // 저장·로그인·승인처럼 내가 바꾸는 중에 받은 상태는 옛날 것일 수 있다 → 버리고, 끝나면 다시 받는다 (이 안에서 기다려서, 부른 쪽은 최신 상태를 받은 뒤에 이어 간다)
+      let data = null;
+      for (let i = 0; i < 10 && !data; i++) {
+        const seq = mutationSeq;
+        const d = await api('state');
+        if (seq === mutationSeq) data = d; else await new Promise((r) => setTimeout(r, 300));
+      }
+      if (!data) { setTimeout(refresh, 1000); return; }
       const { today, ...rest } = data;
       const j = JSON.stringify(rest);
       if (state.loaded) loadAnswers(data); // 정답은 state가 그대로여도 (받다가 실패했으면) 다시 받는다
@@ -166,6 +172,13 @@ function refresh() {
     }
   })();
   return refreshing;
+}
+
+/** 내가 서버 내용을 바꾼 직후: 이미 날아가 있는 옛날 응답은 버리고 최신 상태를 받는다 */
+function reload() {
+  mutationSeq++;
+  lastStateJson = '';
+  return refresh();
 }
 
 function start() {
@@ -217,7 +230,7 @@ const ox = createOx({
   myName: () => state.me?.name || '',
   today: () => state.today,
   rerender: () => render({ keepPlan: true }),
-  refresh: () => { lastStateJson = ''; return refresh(); },
+  refresh: reload,
   bump: () => { mutationSeq++; },
   goDay: (date) => { state.date = date; setView('day'); },
   openTab: () => setView('ox', { keepOxContext: true }),
@@ -355,9 +368,14 @@ function renderDay() {
   view.dataset.date = date;
 }
 
+const checking = new Set(); // 저장 중인 항목 (같은 항목을 빠르게 두 번 누르면 체크·취소 요청의 도착 순서가 뒤바뀔 수 있어서, 저장이 끝날 때까지 한 번만 받는다)
+
 async function toggleCheck(date, id, on, btn) {
   if (!isParent()) return;
   if (date > L.todayKST()) { toast('아직 오지 않은 날이에요'); return; }
+  const ckey = `${date}/${id}`;
+  if (checking.has(ckey)) return;
+  checking.add(ckey);
   // 먼저 화면에 반영하고 서버에 저장 (실패하면 되돌림)
   const day = (state.checks[date] ||= {});
   const prev = day[id];
@@ -373,9 +391,10 @@ async function toggleCheck(date, id, on, btn) {
     if (prev) day[id] = prev; else delete day[id];
     toast(e.message || '저장하지 못했어요. 인터넷 연결을 확인해 주세요.');
     render({ keepPlan: true });
+  } finally {
+    checking.delete(ckey);
   }
-  lastStateJson = '';
-  refresh();
+  reload();
 }
 
 function renderHistory() {
@@ -654,7 +673,7 @@ async function decide(req, status) {
     console.error(e);
     toast(e.message || '처리하지 못했어요. 새로고침 후 다시 해 주세요.');
   }
-  await refresh();
+  await reload();
 }
 
 async function cancelRequest(req) {
@@ -665,7 +684,7 @@ async function cancelRequest(req) {
     console.error(e);
     toast(e.message || '취소하지 못했어요.');
   }
-  await refresh();
+  await reload();
 }
 
 // ---- 엑셀 업로드 ----
@@ -752,7 +771,7 @@ async function submitRequest(kind, days) {
     toast(e.message || '요청을 보내지 못했어요. 인터넷 연결을 확인해 주세요.');
   }
   renderPlan();
-  await refresh();
+  await reload();
 }
 
 // ---- 학생: 첫 진도표 ----
@@ -807,6 +826,8 @@ function changeSection(area) {
         if (r.errors.length) {
           d.upload = r; d.info = '';
         } else {
+          // 엑셀 내용으로 변경안을 새로 만들기 때문에, 손으로 담아 둔 변경이 있으면 사라진다 → 먼저 확인
+          if (Object.keys(d.edits).length && !window.confirm(`담아 둔 변경 ${Object.keys(d.edits).length}일이 있어요. 엑셀 내용으로 바꾸면 담아 둔 변경은 사라져요. 계속할까요?`)) return;
           d.upload = null;
           d.edits = L.changedDays(state.planDays, L.assignIds(r.days, state.planDays));
           const n = Object.keys(d.edits).length;
@@ -963,8 +984,7 @@ function accountSection(area) {
               await api('account/delete', { name: a.name });
               toast(`'${a.name}' 계정을 지웠어요.`);
             } catch (e) { toast(e.message); }
-            lastStateJson = '';
-            refresh();
+            reload();
           },
         }, confirming ? '한 번 더 누르면 지워요' : '지우기') : null));
   }
@@ -1040,12 +1060,11 @@ async function submitLogin(e) {
     $('loginDialog').close();
     toast(signup ? `'${r.me.name}' 계정을 만들었어요.` : `${r.me.name}(으)로 로그인했어요.`);
     answersVersion = null;
-    lastStateJson = '';
-    await refresh();
+    await reload();
   } catch (ex) {
     console.error(ex);
     err.textContent = ex.message;
-    if (ex.code === 'role_full' || ex.code === 'name_taken') { lastStateJson = ''; refresh().then(() => { if ($('loginDialog').open) { const m = err.textContent; drawLogin(); err.textContent = m; } }); }
+    if (ex.code === 'role_full' || ex.code === 'name_taken') { reload().then(() => { if ($('loginDialog').open) { const m = err.textContent; drawLogin(); err.textContent = m; } }); }
   } finally {
     $('loginSubmit').disabled = false;
   }
@@ -1060,7 +1079,7 @@ async function logout() {
   lastStateJson = '';
   render();
   toast('로그아웃했어요.');
-  refresh();
+  reload();
 }
 
 // ---------------- 이벤트 ----------------

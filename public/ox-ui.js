@@ -96,8 +96,12 @@ export function createOx(ctx) {
     const payload = (list) => ({ changes: list.map(({ at, ...c }) => c) });
     const transient = (e) => e.status === 0 || e.status >= 500;
     let retry = false;
+    // 저장에 성공한 변경은 큐에서 빼기 전에 원본(raw)에 먼저 합친다. 안 그러면 다음 새로고침까지 방금 찍은 표시가 잠깐 사라지고,
+    // 그 사이에 같은 칸을 또 찍으면 '새 기록'이 되어 푼 날·내 답이 덮어써진다
+    const saved = (list) => { raw = X.applyChanges(raw, list); };
     try {
       await ctx.api('ox', payload(batch));
+      saved(batch);
       queue.splice(0, batch.length);
       saveError = '';
     } catch (e) {
@@ -117,6 +121,7 @@ export function createOx(ctx) {
         for (const c of batch) {
           try {
             await ctx.api('ox', payload([c]));
+            saved([c]);
           } catch (e2) {
             if (transient(e2)) {
               saveError = '저장하지 못했어요. 인터넷이 연결되면 다시 저장할게요.';
@@ -420,7 +425,8 @@ export function createOx(ctx) {
 
   // 컴퓨터 키보드로도 넣을 수 있게
   window.addEventListener('keydown', (e) => {
-    if (ui.screen !== 'unit' || !ui.sel || e.target.closest?.('input, textarea')) return;
+    if (ui.screen !== 'unit' || !ui.sel || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea')) return;
+    if (document.getElementById('view-ox')?.hidden || document.querySelector('dialog[open]')) return; // 다른 탭·로그인 창이 떠 있으면 그쪽 입력이다
     const b = curBook();
     if (!ansMode(b, ui.unit)) return;
     const k = e.key === 'Enter' ? 'ok' : e.key === 'Backspace' ? 'del' : e.key;

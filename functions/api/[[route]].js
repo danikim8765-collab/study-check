@@ -12,8 +12,8 @@ import { todayKST, applyRequest, newId } from '../../public/logic.js';
 import { BOOK_ID_RE, RESULTS, MODES, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer, NOTE_ID_RE, NOTE_MAX, cleanNote } from '../../public/ox.js';
 
 const MAX_BODY = 400_000;
-const FAIL_LIMIT_PER_IP = 10;   // 한 시간에 IP당 비밀번호 틀림 허용 횟수
-const FAIL_LIMIT_TOTAL = 30;    // 한 시간에 전체 허용 횟수
+const FAIL_LIMIT_PER_IP = 10;   // 한 시간에 (IP + 아이디)당 비밀번호 틀림 허용 횟수
+const FAIL_LIMIT_PER_NAME = 30; // 한 시간에 한 아이디가 (여러 곳에서 합쳐) 틀릴 수 있는 횟수. 다른 아이디의 로그인은 막지 않는다
 const PBKDF2_ITER = 20000;
 
 // 테스트에서만 TEST_NOW로 시계를 고정할 수 있다 (실제 배포에는 설정 안 함)
@@ -265,11 +265,13 @@ async function login(env, request) {
   // 틀린 횟수는 IP + 아이디마다 센다 (한 계정을 계속 틀려도 다른 계정 로그인은 안 막히게). 전체 횟수는 같이 센다
   const ip = `${request.headers.get('cf-connecting-ip') || 'unknown'}:${loginKey(name).slice(0, 12)}`;
   const hourAgo = Date.now() - 3600_000;
+  // ip 칸은 'IP:아이디'다. 아이디에는 ':'가 못 들어가서 끝이 ':아이디'인 것만 센다 (LIKE의 % _ 는 글자 그대로 보게 막는다)
+  const nameLike = `%:${loginKey(name).slice(0, 12).replace(/[\\%_]/g, '\\$&')}`;
   const [mine, all] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip = ? AND at > ?').bind(ip, hourAgo).first(),
-    env.DB.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE at > ?').bind(hourAgo).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE ip LIKE ? ESCAPE '\\' AND at > ?").bind(nameLike, hourAgo).first(),
   ]);
-  if (mine.n >= FAIL_LIMIT_PER_IP || all.n >= FAIL_LIMIT_TOTAL) {
+  if (mine.n >= FAIL_LIMIT_PER_IP || all.n >= FAIL_LIMIT_PER_NAME) {
     fail(429, 'too_many', '비밀번호를 너무 많이 틀렸어요. 1시간 뒤에 다시 해 주세요.');
   }
   const row = name ? await env.DB.prepare('SELECT id, name, role, salt, hash FROM accounts WHERE login = ?').bind(loginKey(name)).first() : null;
@@ -518,9 +520,12 @@ async function saveOx(env, request) {
       // 다시 본 결과(round 1~)는 처음 푼 기록이 있을 때만 남는다
       stmts.push(env.DB.prepare(
         `INSERT OR REPLACE INTO ox_marks (book, unit, step, num, round, result, date, at, ans)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?,
+           COALESCE(?, (SELECT ans FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = ?))
          WHERE ? = 0 OR EXISTS (SELECT 1 FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = 0)`,
-      ).bind(...key, c.round, c.res, c.date, now, c.ans == null ? null : normAnswer(c.ans), c.round, ...key));
+      ).bind(...key, c.round, c.res, c.date, now,
+        c.ans == null ? null : normAnswer(c.ans), ...key, c.round, // 내 답이 안 왔으면(학생 로그인 안 한 폰) 이미 있는 내 답을 그대로 둔다
+        c.round, ...key));
     } else if (c.t === 'note') {
       const text = typeof c.text === 'string' ? cleanNote(c.text) : '';
       if (typeof c.id !== 'string' || !NOTE_ID_RE.test(c.id) || !int(c.num, 1, 9999 + MAX_COUNT)) fail(400, 'bad_ox', '잘못된 요청이에요.');

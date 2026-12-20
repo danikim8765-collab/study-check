@@ -24,6 +24,11 @@ test('다음 보상 안내', () => {
   assert.equal(L.nextHint({ total: 5, done: 2 }), '2개 더 체크되면 5천 원');
   assert.equal(L.nextHint({ total: 5, done: 4 }), '1개 더 체크되면 1만 원');
   assert.equal(L.nextHint({ total: 5, done: 5 }), '전부 완료! 1만 원 적립');
+  // 할 일 4개 이하인 날은 80%에 닿으려면 전부 해야 한다 → 5천 원 단계가 없다
+  assert.equal(L.nextHint({ total: 4, done: 3 }), '1개 더 체크되면 1만 원');
+  assert.equal(L.nextHint({ total: 4, done: 0 }), '4개 더 체크되면 1만 원');
+  assert.equal(L.nextHint({ total: 1, done: 0 }), '1개 더 체크되면 1만 원');
+  assert.equal(L.dayResult(T(4), { t0: 1, t1: 1, t2: 1 }).reward, 0);
 });
 
 test('누적: 오늘까지만 계산, 미래는 제외', () => {
