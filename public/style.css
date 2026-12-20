@@ -275,6 +275,7 @@ details.more summary { cursor: pointer; color: var(--primary); font-size: 14px; 
 .badge { display: inline-block; margin-left: 4px; background: var(--bad); color: #fff; border-radius: 99px; font-size: 12px; min-width: 20px; padding: 1px 6px; }
 
 /* ---- 로그인 시트 ---- */
+dialog:not([open]) { display: none; }
 dialog.sheet {
   border: 0; border-radius: 24px; padding: 24px 22px 20px; width: min(92vw, 420px);
   background: var(--card); color: var(--text);

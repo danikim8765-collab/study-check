@@ -128,6 +128,9 @@ test('수분감 대수: 주제 번호·이름으로 단원 알아보기', () => 
   assert.equal(X.matchUnit(B, '수분감 대수 삼각함수의 도형 활용'), 'a07');
   assert.equal(X.matchUnit(B, '수분감 대수 주제 13'), null);                                  // 없는 주제
   assert.equal(X.matchUnit(B, '수분감 대수 STEP 1'), null);                                   // 단원 모름 → 책 첫 화면
+  assert.equal(X.matchUnit('sbg-stats', '수분감 확통 주제 4 (확률의 계산 복습)'), 's04');            // 번호가 이름보다 먼저
+  assert.equal(X.matchUnit('sbg-stats', '수분감 확통 주제 10 확률의 계산'), 's03');                 // 없는 번호면 이름으로
+  assert.equal(X.matchUnit('drillzero1-stats', 'lunch 2 드릴제로1'), null);                          // 'lunch'의 ch는 챕터가 아님
   assert.equal(X.matchUnit('neuron-calc1', '뉴런 미적 주제1'), null);                         // 단원 목록이 없는 책
 }));
 

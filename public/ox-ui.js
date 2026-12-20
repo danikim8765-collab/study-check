@@ -1139,5 +1139,5 @@ export function createOx(ctx) {
 
   function leaveFrom() { ui.from = null; ui.date = null; }
 
-  return { setRaw, setAnswers, render, taskLine, leaveFrom, flush, pending: () => queue.length };
+  return { setRaw, setAnswers, render, taskLine, leaveFrom };
 }

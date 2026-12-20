@@ -47,11 +47,6 @@ export function formatShort(dateStr) {
   return `${dt.getUTCMonth() + 1}/${dt.getUTCDate()} (${WEEKDAYS[dt.getUTCDay()]})`;
 }
 
-export function isWeekend(dateStr) {
-  const w = toUTC(dateStr).getUTCDay();
-  return w === 0 || w === 6;
-}
-
 export function formatWon(n) {
   return `${n.toLocaleString('ko-KR')}원`;
 }
@@ -137,7 +132,7 @@ export function parseDateCell(v, today = todayKST()) {
   if (typeof v === 'number') {
     if (v > 20000 && v < 80000) {
       // 엑셀 날짜 일련번호 (1899-12-30 기준)
-      const dt = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+      const dt = new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000); // 소수 부분은 시각이라 버린다 (낮 12시 이후 시각이 있어도 다음 날이 되지 않게)
       return fromUTC(dt);
     }
     return null;
@@ -189,7 +184,9 @@ export function parsePlanRows(rows, { today = todayKST() } = {}) {
     if (rawDate !== undefined && rawDate !== null && String(rawDate).trim() !== '') {
       const d = parseDateCell(rawDate, today);
       if (!d) {
-        errors.push(`${rowNo}행: 날짜 '${rawDate}'를 읽을 수 없어요. 2027-01-04 처럼 적어 주세요.`);
+        // 엑셀이 '1.4'를 숫자로 저장한 칸은 1월 4일인지 1.40인지 알 수 없다 → 날짜를 어떻게 적어야 하는지 알려 준다
+        const numHint = typeof rawDate === 'number' ? " 엑셀이 숫자로 저장한 칸이에요. 칸 서식을 '텍스트'로 바꾸고 적어 주세요." : '';
+        errors.push(`${rowNo}행: 날짜 '${rawDate}'를 읽을 수 없어요. 2027-01-04 처럼 적어 주세요.${numHint}`);
         lastDate = null;
         continue;
       }
@@ -290,12 +287,4 @@ export function applyRequest(planDays = {}, req) {
     else out[d] = tasks;
   }
   return out;
-}
-
-/** 요청이 건드리는 날짜 목록 (첫 진도표는 기존+새 날짜 전부) */
-export function requestDates(planDays = {}, req) {
-  if (req.kind === 'initial') {
-    return [...new Set([...Object.keys(planDays), ...Object.keys(req.days || {})])].sort();
-  }
-  return Object.keys(req.days || {}).sort();
 }

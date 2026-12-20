@@ -120,13 +120,21 @@ export function matchUnit(book, ...texts) {
   const units = bookInfo(book)?.units || [];
   if (!units.length) return null;
   const raw = texts.filter(Boolean).join(' ');
+  // 번호를 또렷하게 적었으면('주제 4', 'Ch.3', '3단원') 그것이 먼저다. ('주제 4 (확률의 계산 복습)'에서 이름 쪽 주제3을 잡지 않게)
+  // 번호가 없거나 그 번호의 단원이 없으면 단원 이름으로 찾는다
+  const byNum = unitByNumber(units, raw);
+  if (byNum) return byNum;
   const s = norm(raw);
   const named = units
     .map((u) => ({ u, w: norm(u.name.replace(/^\s*(chapter|ch|주제)\s*\.?\s*\d+\s*[.:)]?\s*/i, '')) }))
     .filter((c) => c.w.length >= 2 && s.includes(c.w))
     .sort((a, b) => b.w.length - a.w.length);
-  if (named.length) return named[0].u.id;
-  const m = raw.match(/(?:chapter|ch|챕터|주제)\s*\.?\s*(\d{1,2})(?!\d)/i)
+  return named.length ? named[0].u.id : null;
+}
+
+/** 할 일 글에 적힌 단원 번호로 단원 찾기 (없으면 null). 영문 'ch'는 낱말 앞에서만 ('lunch 2'의 ch는 아님) */
+function unitByNumber(units, raw) {
+  const m = raw.match(/(?:(?<![a-z])(?:chapter|ch)|챕터|주제)\s*\.?\s*(\d{1,2})(?!\d)/i)
     || raw.match(/(?<!\d)(\d{1,2})\s*(?:[~\-–]\s*\d{1,2}\s*)?(?:단원|챕터|장)/);
   if (!m) return null;
   const n = Number(m[1]);
@@ -305,7 +313,7 @@ function order(p) {
   ];
 }
 
-/** 다시 볼 문제: 가장 최근 결과가 ✕나 △인 문제. 오래전에 틀린 문제가 위로 온다 */
+/** 다시 볼 문제: 가장 최근 결과가 ○가 아닌(✕·△·★) 문제. 오래전에 틀린 문제가 위로 온다 */
 export function reviewItems(idx, filter = null) {
   const out = [];
   for (const p of liveProblems(idx, filter)) {

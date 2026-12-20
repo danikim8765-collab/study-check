@@ -120,3 +120,11 @@ test('요청 적용', () => {
   const init = L.applyRequest(plan, { kind: 'initial', days: { '2027-01-10': T(1) } });
   assert.deepEqual(Object.keys(init), ['2027-01-10']);
 });
+
+test('엑셀 날짜: 시각이 붙은 일련번호는 그날, 숫자로 저장된 1.4는 안내', () => {
+  const serial = 46391; // 2027-01-04
+  assert.equal(L.parseDateCell(serial), '2027-01-04');
+  assert.equal(L.parseDateCell(serial + 0.75), '2027-01-04');   // 오후 6시가 붙어도 다음 날이 되면 안 됨
+  const r = L.parsePlanRows([['날짜', '할 일'], [1.4, 'x']], { today: '2027-01-01' });
+  assert.match(r.errors[0], /텍스트/);
+});

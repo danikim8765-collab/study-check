@@ -9,7 +9,7 @@
 //           로그인 토큰은 Authorization: Bearer 헤더로 온다
 
 import { todayKST, applyRequest, newId } from '../../public/logic.js';
-import { BOOK_ID_RE, RESULTS, MODES, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer, NOTE_ID_RE, NOTE_MAX, cleanNote } from '../../public/ox.js';
+import { BOOK_ID_RE, bookInfo, RESULTS, MODES, MAX_COUNT, MAX_SECTIONS, SERIES_ID_RE, cleanSeries, isBuiltin, setCustomSeries, allSeries, ID_RE, ANS_RE, normAnswer, NOTE_ID_RE, NOTE_MAX, cleanNote } from '../../public/ox.js';
 
 const MAX_BODY = 400_000;
 const FAIL_LIMIT_PER_IP = 10;   // 한 시간에 (IP + 아이디)당 비밀번호 틀림 허용 횟수
@@ -135,6 +135,15 @@ function cleanDays(days, { allowEmptyDays }) {
 // ---------- 계정·오답 기록 표 (없으면 만든다: 이미 배포된 DB에 따로 손대지 않아도 되게) ----------
 
 const OX_SCHEMA = [
+  // 진도표·체크·요청·로그인 실패 기록 (schema.sql과 같은 구조. schema.sql을 안 돌린 새 DB에서도 500이 나지 않게)
+  `CREATE TABLE IF NOT EXISTS plan (id INTEGER PRIMARY KEY CHECK (id = 1), days TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS checks (date TEXT NOT NULL, task_id TEXT NOT NULL, checked_at INTEGER NOT NULL, checked_by TEXT,
+    PRIMARY KEY (date, task_id))`,
+  `CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL, days TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL, created_at INTEGER NOT NULL, decided_at INTEGER, decided_by TEXT)`,
+  `CREATE INDEX IF NOT EXISTS requests_created ON requests (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS login_fails (ip TEXT NOT NULL, at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS login_fails_at ON login_fails (at)`,
   `CREATE TABLE IF NOT EXISTS ox_steps (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
     count INTEGER NOT NULL, start INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (book, unit, step))`,
   `CREATE TABLE IF NOT EXISTS ox_marks (book TEXT NOT NULL, unit TEXT NOT NULL, step INTEGER NOT NULL,
@@ -472,6 +481,7 @@ async function saveOx(env, request) {
   const { changes } = await readJson(request);
   if (!Array.isArray(changes) || changes.length === 0 || changes.length > 600) fail(400, 'bad_ox', '잘못된 요청이에요.');
   await ensureOx(env);
+  const books = await loadBooks(env);
   const now = Date.now();
   const t = today(env);
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -480,6 +490,9 @@ async function saveOx(env, request) {
   if (changes.some((c) => c && c.t === 'note') && !(await isStudent(env, request))) {
     fail(403, 'student_only', '코멘트는 학생 계정으로 로그인해야 남길 수 있어요.');
   }
+  // 지워진 책(폰에 남아 있던 저장 안 된 기록)의 기록이 들어와서 아무도 안 보는 행으로 남지 않게 한다. (아래 반복문에는 await가 없어서 도중에 바뀌지 않는다)
+  setCustomSeries(books);
+  const noBook = () => fail(400, 'no_book', '없어진 책의 기록은 저장할 수 없어요. 새로고침해 주세요.');
   for (const c of changes) {
     if (c && c.t === 'note' && c.text == null) {
       if (typeof c.id !== 'string' || !NOTE_ID_RE.test(c.id)) fail(400, 'bad_ox', '잘못된 요청이에요.');
@@ -489,6 +502,7 @@ async function saveOx(env, request) {
     if (c && c.t === 'mode') {
       // 책 채점 방식: 'auto' 내 답 넣어 채점 | 'ox' ○✕만 찍기
       if (typeof c.book !== 'string' || !BOOK_ID_RE.test(c.book) || !MODES.includes(c.mode)) fail(400, 'bad_ox', '잘못된 요청이에요.');
+      if (!bookInfo(c.book)) noBook();
       stmts.push(env.DB.prepare(
         `INSERT INTO ox_modes (book, mode, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(book) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at`,
@@ -498,6 +512,7 @@ async function saveOx(env, request) {
     const ok = c && typeof c.book === 'string' && BOOK_ID_RE.test(c.book) && typeof c.unit === 'string' && ID_RE.test(c.unit)
       && Number.isInteger(c.step) && c.step >= 1 && c.step <= MAX_SECTIONS;
     if (!ok) fail(400, 'bad_ox', '잘못된 요청이에요.');
+    if (!bookInfo(c.book)) noBook();
     if (c.t === 'step') {
       if (!int(c.count, 0, MAX_COUNT) || !int(c.start, 1, 9999)) fail(400, 'bad_ox', `문제 수는 0~${MAX_COUNT} 사이로 적어 주세요.`);
       stmts.push(env.DB.prepare(

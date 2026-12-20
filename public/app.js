@@ -379,6 +379,7 @@ async function toggleCheck(date, id, on, btn) {
   // 먼저 화면에 반영하고 서버에 저장 (실패하면 되돌림)
   const day = (state.checks[date] ||= {});
   const prev = day[id];
+  const prevBy = state.checkedBy[date]?.[id];
   if (on) { day[id] = Date.now(); (state.checkedBy[date] ||= {})[id] = state.me?.name; } else delete day[id];
   render({ keepPlan: true });
   mutationSeq++;
@@ -389,6 +390,8 @@ async function toggleCheck(date, id, on, btn) {
     console.error(e);
     mutationSeq++;
     if (prev) day[id] = prev; else delete day[id];
+    const by = (state.checkedBy[date] ||= {});
+    if (prevBy) by[id] = prevBy; else delete by[id];
     toast(e.message || '저장하지 못했어요. 인터넷 연결을 확인해 주세요.');
     render({ keepPlan: true });
   } finally {
@@ -489,7 +492,7 @@ function fullPlanDetails(days, label) {
     det.dataset.filled = '1';
     det.append(h('div', { class: 'scroll' }, dates.map((d) =>
       h('div', { class: 'diff-day' }, h('h4', null, L.formatDate(d)), tasksList(days[d])))));
-  }, { once: false });
+  });
   return det;
 }
 
@@ -877,7 +880,17 @@ function editorBox() {
   box.append(h('label', { class: 'field' }, '고칠 날짜',
     h('input', {
       type: 'date', value: ed.date,
-      onchange: (e) => { if (e.target.value) openEditor(e.target.value); },
+      onchange: (e) => {
+        if (!e.target.value) return;
+        // 날짜를 바꾸면 이 날짜에 쓰던 줄이 사라진다 → 담지 않은 내용이 있으면 먼저 확인
+        const cleaned = ed.rows.map((r) => ({ id: r.id, s: r.s.trim().slice(0, 30), t: r.t.trim().slice(0, 200) })).filter((r) => r.t);
+        if (!L.sameTasks(d.edits[ed.date] || state.planDays[ed.date] || [], cleaned)
+          && !window.confirm('이 날짜에 고치던 내용을 아직 담지 않았어요. 날짜를 바꾸면 사라져요. 바꿀까요?')) {
+          e.target.value = ed.date;
+          return;
+        }
+        openEditor(e.target.value);
+      },
     })));
   box.append(h('div', { class: 'muted' }, `${L.formatDate(ed.date)} 할 일 (과목 / 내용)`));
   ed.rows.forEach((row, i) => {
@@ -1000,6 +1013,11 @@ function accountSection(area) {
 // ---------------- 로그인 (아이디 + 비밀번호, 계정 만들기) ----------------
 
 const login = { mode: 'login', role: null };
+// <dialog>의 showModal/close가 없는 오래된 브라우저(iOS 15.3 이하)에서는 open 속성으로 대신 연다
+const dlg = () => $('loginDialog');
+const openDlg = () => (dlg().showModal ? dlg().showModal() : dlg().setAttribute('open', ''));
+const closeDlg = () => (dlg().close ? dlg().close() : dlg().removeAttribute('open'));
+const dlgOpen = () => dlg().hasAttribute('open');
 
 /** opts.role: 이 역할 계정이 아직 없으면 계정 만들기로 바로 */
 function openLogin({ role = null, mode = null } = {}) {
@@ -1008,7 +1026,7 @@ function openLogin({ role = null, mode = null } = {}) {
   login.role = role && slotsLeft(role) > 0 ? role : null;
   $('loginName').value = $('pw1').value = $('pw2').value = '';
   drawLogin();
-  $('loginDialog').showModal();
+  openDlg();
   setTimeout(() => (login.mode === 'signup' && !login.role ? null : $('loginName').focus()), 50);
 }
 
@@ -1057,14 +1075,14 @@ async function submitLogin(e) {
       ? await api('account/signup', { name, role: login.role, password: pw })
       : await api('account/login', { name, password: pw });
     setToken(r.token);
-    $('loginDialog').close();
+    closeDlg();
     toast(signup ? `'${r.me.name}' 계정을 만들었어요.` : `${r.me.name}(으)로 로그인했어요.`);
     answersVersion = null;
     await reload();
   } catch (ex) {
     console.error(ex);
     err.textContent = ex.message;
-    if (ex.code === 'role_full' || ex.code === 'name_taken') { reload().then(() => { if ($('loginDialog').open) { const m = err.textContent; drawLogin(); err.textContent = m; } }); }
+    if (ex.code === 'role_full' || ex.code === 'name_taken') { reload().then(() => { if (dlgOpen()) { const m = err.textContent; drawLogin(); err.textContent = m; } }); }
   } finally {
     $('loginSubmit').disabled = false;
   }
@@ -1098,7 +1116,7 @@ for (const b of document.querySelectorAll('.role-opt')) {
 }
 $('loginSwitch').addEventListener('click', () => { login.mode = login.mode === 'signup' ? 'login' : 'signup'; drawLogin(); });
 $('loginForm').addEventListener('submit', submitLogin);
-$('loginCancel').addEventListener('click', () => $('loginDialog').close());
+$('loginCancel').addEventListener('click', closeDlg);
 $('prevDay').addEventListener('click', () => { state.date = L.addDays(state.date, -1); render({ keepPlan: true }); });
 $('nextDay').addEventListener('click', () => { state.date = L.addDays(state.date, 1); render({ keepPlan: true }); });
 $('goToday').addEventListener('click', () => { state.date = state.today; render({ keepPlan: true }); });

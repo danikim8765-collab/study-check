@@ -66,7 +66,6 @@ export function toSql(file, now = Date.now()) {
         if (!a) return; // 정답 없는 번호: 번호 자리만 둔다
         const num = start + i;
         out.push(`INSERT INTO ox_answers (book, unit, step, num, kind, answer, updated_at) VALUES (${q(book)}, ${q(unit)}, ${step}, ${num}, ${q(a.kind)}, ${q(a.answer)}, ${now});`);
-        // 이미 자동 채점한 기록은 새 정답으로 다시 채점 (△는 그대로)
         // 자동 채점한 기록만 다시 채점 (★는 맞으면 ★ 그대로, △는 손대지 않음)
         out.push(`UPDATE ox_marks SET result = CASE WHEN ans = ${q(a.answer)} THEN (CASE WHEN result = 'S' THEN 'S' ELSE 'O' END) ELSE 'X' END WHERE ${where} AND num = ${num} AND round = 0 AND ans IS NOT NULL AND result IN ('O', 'S', 'X');`);
       });
