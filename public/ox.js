@@ -3,7 +3,7 @@
 // '책' = 시리즈 + 과목 한 권. 기록에서는 '시리즈id-과목id' (예: 'sbg-algebra')로 부른다.
 //
 // 서버가 주는 원본:
-//   books: [{ id, name, subjects, sections, units, createdAt }]    학생이 추가한 책
+//   books: [{ id, name, subjects, sections, units, times?, createdAt }]    학생이 추가한 책
 //   steps: [[book, unit, step, count, start], ...]                 구분(step)별 문제 수와 시작 번호
 //   marks: [[book, unit, step, num, round, res, date, at, ans?], ...]  round 0 = 처음 푼 결과, 1부터 = 다시 본 결과
 //          ans = 내가 쓴 답 (정답 자동 채점으로 기록했을 때. 학생 로그인한 폰에만 온다)
@@ -63,6 +63,18 @@ export const bookLabel = (id) => {
   return b ? `${b.series.name} ${b.subject.short}` : '';
 };
 export const sectionsOf = (id) => bookInfo(id)?.sections || [];
+
+// 문제 타이머에서 고를 수 있는 시간(분)과 처음 시간 [한 문제, 더 하기]
+export const TIMER_LIMITS = [3, 5, 7, 10, 15, 20];
+export const TIMER_EXTRAS = [3, 5, 10]; // 문제마다 한 번만 더 받는 시간
+export const DEFAULT_TIME = [10, 5];
+export const cleanTime = (t) => [
+  TIMER_LIMITS.includes(t?.[0]) ? t[0] : DEFAULT_TIME[0],
+  TIMER_EXTRAS.includes(t?.[1]) ? t[1] : DEFAULT_TIME[1],
+];
+/** 이 책 이 구분의 처음 시간 */
+export const timeOf = (id, step) => cleanTime(bookInfo(id)?.series.times?.[step - 1]);
+
 export const stepNos = (id) => sectionsOf(id).map((_, i) => i + 1);
 export const unitOf = (book, unit) => (bookInfo(book)?.units || []).find((u) => u.id === unit) || null;
 
@@ -431,5 +443,7 @@ export function cleanSeries(input, { others = allSeries(), newId } = {}) {
     if (out.length > UNITS_MAX) return { error: `단원은 과목마다 ${UNITS_MAX}개까지예요.` };
     units[sub] = out;
   }
-  return { value: { name, subjects, sections, units } };
+  // 구분마다 문제 타이머의 처음 시간 (안 보내면 저장된 시간을 그대로 둔다)
+  const times = Array.isArray(input.times) ? { times: sections.map((_, i) => cleanTime(input.times[i])) } : {};
+  return { value: { name, subjects, sections, units, ...times } };
 }

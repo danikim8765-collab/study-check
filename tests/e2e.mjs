@@ -503,6 +503,10 @@ try {
   await kid.fill('.ox-edit input[aria-label="책 이름"]', '쎈');
   await kid.click('.ox-preset:has-text("A·B·C")');
   await kid.fill('.ox-bulk', '다항식\n방정식과 부등식\n');
+  assert.equal(await kid.locator('.ox-edittime').count(), 3);         // 구분마다 문제 타이머 시간
+  await kid.selectOption('select[aria-label="구분 1 한 문제에 쓸 시간"]', '3');
+  await kid.selectOption('select[aria-label="구분 3 한 문제에 쓸 시간"]', '15');
+  await kid.selectOption('select[aria-label="구분 3 더 받을 시간"]', '10');
   await shot(kid, '14-kid-add-book');
   await kid.click('.ox-actions .ox-btn:not(.gray)');
   await kid.waitForSelector('.ox-home .ox-chip.on:has-text("쎈")');
@@ -511,6 +515,7 @@ try {
   step('학생: 책 추가 (이름 겹침 막기, 과목·구분·단원 한 번에)');
 
   // 27. 추가한 책에 기록: 구분 A·B·C
+  const times = () => kid.locator('.ox-dock .ox-timer select').evaluateAll((l) => l.map((x) => x.value)); // [한 문제, 더 하기]
   await kid.click('.ox-row:has-text("다항식")');
   await kid.waitForSelector('.ox-unit');
   assert.deepEqual(await kid.locator('.ox-step .ox-card-title').allTextContents(), ['A', 'B', 'C']);
@@ -519,6 +524,12 @@ try {
   await kid.click('.ox-step[data-step="2"] .ox-cell[data-num="2"]');
   await kid.click('.ox-brush.b-X');
   await kid.waitForSelector('.ox-step[data-step="2"] .ox-cell.sel[data-num="3"]');
+  await kid.waitForSelector('.ox-save.ok');
+  assert.deepEqual(await times(), ['10', '5']);
+  await kid.fill('.ox-step[data-step="3"] .ox-count input', '2');
+  await kid.press('.ox-step[data-step="3"] .ox-count input', 'Enter');
+  await kid.click('.ox-step[data-step="3"] .ox-cell[data-num="1"]');
+  assert.deepEqual(await times(), ['15', '10']);                     // 책 추가할 때 정한 시간
   await kid.waitForSelector('.ox-save.ok');
   await kid.click('.ox-back');
   assert.match(await kid.textContent('.ox-row:has-text("다시 볼 문제")'), /1문제/);
@@ -534,7 +545,8 @@ try {
   assert.deepEqual(await kid.locator('.ox-home .ox-seg button').allTextContents(), ['대수', '확통']);
   assert.match(await kid.textContent('.ox-home'), /순열과 조합/);
   await kid.click('.ox-seg button:has-text("대수")');
-  assert.match(await kid.textContent('.ox-row:has-text("다항식")'), /1\/4 · ✕ 1/);
+  assert.match(await kid.textContent('.ox-row:has-text("다항식")'), /1\/6 · ✕ 1/);
+  assert.deepEqual(await mom.evaluate(() => fetch('api/state').then((r) => r.json()).then((st) => st.ox.books[0].times)), [[3, 5], [10, 5], [15, 10]]); // 다른 기기에서도 같은 시간
   step('학생: 책 이름 바꾸고 과목 추가, 기록 유지');
 
   // 29. 부모님: 추가한 책을 볼 수만 (추가·고치기 없음, 서버도 거부)
@@ -979,6 +991,7 @@ try {
     await kid.mouse.move(195 - dir * 90, 425, { steps: 4 });
     await kid.mouse.up();
   };
+  assert.deepEqual(await times(), ['10', '5']);
   await kid.selectOption('.ox-timer-limit', '5');
   await kid.click('.ox-timer-btn.go');
   await kid.waitForSelector('.tm');
@@ -1078,7 +1091,13 @@ try {
   await kid.waitForSelector('.ox-step[data-step="1"]');
   const s1 = (n) => kid.getAttribute(`.ox-step[data-step="1"] .ox-cell[data-num="${n}"]`, 'class');
   await kid.click('.ox-step[data-step="1"] .ox-cell[data-num="3"]');
+  assert.deepEqual(await times(), ['5', '3']);                       // STEP마다 처음 시간이 다르다
   await kid.selectOption('.ox-timer-extra', '10');
+  await kid.click('.ox-step[data-step="2"] .ox-cell[data-num="1"]');
+  assert.deepEqual(await times(), ['10', '5']);
+  await kid.selectOption('.ox-timer-limit', '20');
+  await kid.click('.ox-step[data-step="1"] .ox-cell[data-num="3"]');
+  assert.deepEqual(await times(), ['5', '10']);                      // 바꾼 시간은 그 STEP에만
   await kid.click('.ox-timer-btn.go');
   assert.equal(await kid.textContent('.tm-where >> nth=0'), '수분감 대수 삼각함수 STEP 1');
   await doubleTap();
@@ -1100,7 +1119,27 @@ try {
   await kid.click('.tm-pill:text-is("끄기")');
   await kid.waitForSelector('.tm', { state: 'hidden' });
   await kid.waitForSelector('.ox-save.ok');
-  step('문제 타이머: STEP 1은 한 문제마다 답 넣기, 더 받는 시간 고르기');
+  await kid.reload();                                                // 바꾼 시간은 다음에도 그대로, 다른 책에는 안 섞인다
+  await kid.waitForSelector('#loading', { state: 'hidden' });
+  await kid.click('.tab[data-view=ox]');
+  await kid.click('.ox-chip:has-text("수분감")');
+  await kid.click('.ox-seg button:has-text("대수")');
+  await kid.click('.ox-row:has-text("삼각함수")');
+  await kid.click('.ox-step[data-step="2"] .ox-cell[data-num="1"]');
+  assert.deepEqual(await times(), ['20', '5']);
+  await kid.click('.ox-timer-btn.go');
+  assert.equal(await timeLeft(), '20:00');
+  await tap();
+  await kid.waitForTimeout(400);
+  await kid.selectOption('.tm-limit', '15');                         // 타이머 안에서 바꿔도 남는다
+  await kid.click('.tm-pill:text-is("끄기")');
+  await kid.waitForSelector('.tm', { state: 'hidden' });
+  assert.deepEqual(await times(), ['15', '5']);
+  await kid.click('.ox-back');
+  await kid.click('.ox-chip:has-text("드릴 제로 1")');
+  await kid.click('.ox-row:has-text("Ch.5")');
+  assert.deepEqual(await times(), ['5', '5']);
+  step('문제 타이머: STEP 1은 한 문제마다 답 넣기, 시간은 책·STEP마다 따로 기억');
 
   console.log('\nE2E 모두 통과');
 } finally {

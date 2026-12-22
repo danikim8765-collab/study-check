@@ -243,6 +243,18 @@ test('추가한 책 검사', () => {
   assert.deepEqual(X.cleanSeries({ name: '쎈', subjects: ['algebra'], sections: ['A', 'B', ' ', ''] }, { newId }).value.sections, ['A', 'B']);
 });
 
+test('문제 타이머 처음 시간: 책·구분마다, 추가한 책은 적은 대로', () => {
+  assert.deepEqual(['sbg-algebra', 'neuron-calc1', 'synapse-stats'].map((b) => [X.timeOf(b, 1), X.timeOf(b, 2)]), Array(3).fill([[5, 3], [10, 5]]));
+  assert.deepEqual([X.timeOf('drillzero1-stats', 1), X.timeOf('drillzero2-stats', 1)], [[10, 5], [10, 5]]);
+  const book = { name: '쎈', subjects: ['algebra'], sections: ['A', 'B', 'C', ''] };
+  const { value } = X.cleanSeries({ ...book, times: [[3, 3], [99, 'x']] }, { newId: () => 'g' });
+  assert.deepEqual(value.times, [[3, 3], [10, 5], [10, 5]]); // 이상한 값·안 적은 구분은 10분·5분
+  assert.equal('times' in X.cleanSeries(book, { newId: () => 'g' }).value, false);
+  X.setCustomSeries([{ id: 'c1', ...value }, { id: 'c2', ...value, name: '옛 책', times: undefined }]);
+  assert.deepEqual([X.timeOf('c1-algebra', 1), X.timeOf('c1-algebra', 2), X.timeOf('c2-algebra', 1)], [[3, 3], [10, 5], [10, 5]]);
+  X.setCustomSeries([]);
+});
+
 test('표시 4가지: ○ 맞음, ★ 다시 풀어 맞힘, △ 반만, ✕ 틀림', () => {
   assert.deepEqual(X.RESULTS, ['O', 'S', 'T', 'X']);
   assert.equal(X.MARK.S, '★');

@@ -538,6 +538,8 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
 .ox-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .ox-preset { border: 0; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; background: var(--fill); color: var(--sub); }
 .ox-editrow { display: grid; grid-template-columns: 22px 1fr 40px; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ox-edittime { grid-column: 2 / -1; padding: 0 0 6px; }
+@media (max-width: 340px) { .ox-edittime { grid-column: 1 / -1; } }
 .ox-editno { font-size: 13px; font-weight: 700; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .ox-del { border: 0; border-radius: 10px; height: 44px; background: var(--bad-soft); color: var(--bad); font-size: 18px; }
 .ox-btn.small { min-height: 38px; padding: 8px 14px; font-size: 14px; margin-top: 4px; }

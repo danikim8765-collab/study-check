@@ -9,8 +9,6 @@ import { createTimerView } from './timer-view.js';
 const QUEUE_KEY = 'studycheck.oxQueue';
 const TIMER_KEY = 'studycheck.oxTimer';
 const MIN = 60000;
-const TIMER_LIMITS = [3, 5, 7, 10, 15, 20]; // 한 문제에 쓸 시간(분)
-const TIMER_EXTRAS = [3, 5, 10];            // 더 받는 시간(분, 문제마다 한 번만)
 const TIMER_BATCH = 5;                      // 시험처럼 푸는 구분은 이만큼 풀고 답을 한꺼번에 넣는다
 const TIMER_STALE = 120 * MIN;              // 켜 둔 채 잊어버린 타이머는 저절로 끈다
 const BRUSHES = [
@@ -365,15 +363,17 @@ export function createOx(ctx) {
 
   // key: 지금 재는 문제, base: 멈추기 전까지 쓴 시간, since: 다시 재기 시작한 때(null = 멈춤), ext: 더 받은 시간
   // spent: 풀다 말고 다른 번호로 옮긴 문제에 쓴 시간 (돌아오면 이어서 잰다)
-  // extra: 한 번 더 받을 때의 시간(분), batch: 풀었지만 아직 답을 안 넣은 문제 [{ step, num }]
+  // limit·extra: 지금 재는 문제의 시간과 한 번 더 받을 때의 시간(분)
+  // times: 학생이 바꾼 시간 { '책/구분': { limit, extra } }. 안 바꿨으면 책에 정해 둔 시간을 쓴다
+  // batch: 풀었지만 아직 답을 안 넣은 문제 [{ step, num }]
   // ask: 답을 넣는 중 { items, i, given: { 'step/num': 답 }, buf, next, off } (이때는 시간이 안 간다)
-  const timer = { on: false, limit: 10, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, extra: 5, batch: [], ask: null };
+  const timer = { on: false, limit: 10, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, extra: 5, times: {}, batch: [], ask: null };
   let timerRang = false;
   let timerFresh = false; // 처음 푸는 문제로 막 넘어왔나 (첨벙)
   let wakeLock = null;
   try { Object.assign(timer, JSON.parse(localStorage.getItem(TIMER_KEY) || '{}')); } catch { /* 처음부터 */ }
-  if (!TIMER_LIMITS.includes(timer.limit)) timer.limit = 10;
-  if (!TIMER_EXTRAS.includes(timer.extra)) timer.extra = 5;
+  [timer.limit, timer.extra] = X.cleanTime([timer.limit, timer.extra]);
+  if (!timer.times || typeof timer.times !== 'object') timer.times = {};
 
   const timerUsed = () => timer.base + (timer.since ? Math.max(0, Date.now() - timer.since) : 0);
   const timerLeft = () => timer.limit * MIN + timer.ext - timerUsed();
@@ -412,14 +412,26 @@ export function createOx(ctx) {
   }
   const timerOff = () => setTimer({ on: false, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, batch: [], ask: null });
 
+  /** 이 책 이 구분에서 한 문제에 쓸 시간 */
+  function timeFor(b, step) {
+    const [limit, extra] = X.timeOf(b, step);
+    return { limit, extra, ...timer.times[`${b}/${step}`] };
+  }
+  /** 바꾼 시간은 그 책 그 구분에만 남긴다. patch: { limit } 또는 { extra } */
+  function setTime(b, step, patch) {
+    const k = `${b}/${step}`;
+    setTimer({ ...patch, times: { ...timer.times, [k]: { ...timer.times[k], ...patch } } });
+  }
+
   /** 고른 문제가 바뀌었으면 그 문제로 옮겨 잰다 */
-  function timerFollow(key) {
+  function timerFollow(b, u, sel) {
+    const key = nkey(b, u, sel.step, sel.num);
     if (!timer.on || key === timer.key) return;
     const spent = { ...timer.spent };
     if (timer.key) spent[timer.key] = { base: timerUsed(), ext: timer.ext };
     timerFresh = !spent[key];
     const to = spent[key] || { base: 0, ext: 0 };
-    setTimer({ key, base: to.base, ext: to.ext, since: key && !timer.paused ? Date.now() : null, spent });
+    setTimer({ key, ...timeFor(b, sel.step), base: to.base, ext: to.ext, since: timer.paused ? null : Date.now(), spent });
   }
 
   function timerTick() {
@@ -452,16 +464,21 @@ export function createOx(ctx) {
   }
   const timerNext = (b, u, sel) => nextCell(b, u, sel.step, sel.num, { all: !ansMode(b, u) });
 
+  /** 시작을 누르면 재게 될 문제: 고른 문제, 없으면 아직 안 푼 첫 문제 (코멘트를 보고 있었으면 답 넣기로 돌아가서) */
+  function timerCell(b, u) {
+    const ans = canAnswer(b, u) && ui.mode !== 'mark';
+    const sel = ans ? ui.sel : markSel();
+    if (sel) return sel;
+    const s = X.stepNos(b).find((x) => (!ans || isKeyed(b, u, x)) && X.stepInfo(idx, b, u, x).count);
+    return firstOpen(b, u, { all: !ans }) || (s == null ? null : { step: s, num: X.stepInfo(idx, b, u, s).start });
+  }
+
   function timerStart(b, u) {
     document.activeElement?.blur?.();
     if (noteMode()) ui.mode = 'ans';
-    if (!timerSel(b, u)) {
-      const all = !ansMode(b, u);
-      const s = X.stepNos(b).find((x) => (all || isKeyed(b, u, x)) && X.stepInfo(idx, b, u, x).count);
-      const c = firstOpen(b, u, { all }) || (s == null ? null : { step: s, num: X.stepInfo(idx, b, u, s).start });
-      if (!c) { ctx.toast('문제 수를 먼저 적어 주세요.'); return; }
-      setTimerSel(b, u, c);
-    }
+    const c = timerCell(b, u);
+    if (!c) { ctx.toast('문제 수를 먼저 적어 주세요.'); return; }
+    if (!timerSel(b, u)) setTimerSel(b, u, c);
     setTimer({ on: true });
     ctx.rerender();
   }
@@ -591,17 +608,27 @@ export function createOx(ctx) {
     ctx.toast(`${num}번 △`, 4000, { label: '되돌리기', fn: () => change([{ ...c, res: null }]) });
   }
 
-  /** 단원 화면 아래 입력판 맨 위: 시간을 고르고 시작 */
-  function timerBar(b, u) {
-    const pick = (label, cls, list, value, set) => {
-      const el = h('select', { class: cls, 'aria-label': label, onchange: (e) => { set(Number(e.target.value)); ctx.rerender(); } },
-        list.map((m) => h('option', { value: String(m), selected: m === value }, `${m}분`)));
+  /** '한 문제'와 '더 하기' 고르는 칸. set: 바뀐 것만 { limit } 또는 { extra }로 받는다 */
+  function timePicks({ limit, extra }, set, of = '') {
+    const pick = (label, cls, list, value, key) => {
+      const el = h('select', {
+        class: cls, 'aria-label': of + label,
+        onchange: (e) => { e.target.blur(); set({ [key]: Number(e.target.value) }); ctx.rerender(); }, // 커서가 남아 있으면 다른 STEP을 골라도 숫자가 안 바뀐다
+      }, list.map((m) => h('option', { value: String(m), selected: m === value }, `${m}분`)));
       el.value = String(value);
       return el;
     };
+    return [
+      h('label', null, '한 문제', pick('한 문제에 쓸 시간', 'ox-timer-limit', X.TIMER_LIMITS, limit, 'limit')),
+      h('label', null, '더 하기', pick('더 받을 시간', 'ox-timer-extra', X.TIMER_EXTRAS, extra, 'extra')),
+    ];
+  }
+
+  /** 단원 화면 아래 입력판 맨 위: 시작. 시간은 고른 문제의 구분에 맞춰 바뀐다 */
+  function timerBar(b, u) {
+    const step = timerCell(b, u)?.step || X.stepNos(b)[0];
     return h('div', { class: 'ox-timer' },
-      h('label', null, '한 문제', pick('한 문제에 쓸 시간', 'ox-timer-limit', TIMER_LIMITS, timer.limit, (limit) => setTimer({ limit }))),
-      h('label', null, '더 하기', pick('더 받을 시간', 'ox-timer-extra', TIMER_EXTRAS, timer.extra, (extra) => setTimer({ extra }))),
+      timePicks(timeFor(b, step), (patch) => setTime(b, step, patch)),
       h('button', { type: 'button', class: 'ox-timer-btn go', onclick: () => timerStart(b, u) }, '시작'));
   }
 
@@ -650,7 +677,7 @@ export function createOx(ctx) {
     if (timer.key && !timer.key.startsWith(at)) setTimer({ batch: [], ask: null }); // 새로고침하고 다른 단원을 열었을 때
     const sel = timerSel(b, u);
     if (!timer.ask && !sel) { timerOff(); timerView.hide(); return; }
-    if (!timer.ask) timerFollow(nkey(b, u, sel.step, sel.num));
+    if (!timer.ask) timerFollow(b, u, sel);
     const a = timer.ask;
     const over = timerOver();
     const recorded = !a && !!X.problem(idx, b, u, sel.step, sel.num);
@@ -658,8 +685,8 @@ export function createOx(ctx) {
     timerFresh = false;
     const pill = (label, onclick, cls = '') => h('button', { type: 'button', class: `tm-pill ${cls}`, onclick }, label);
     const limit = h('select', {
-      class: 'tm-limit', 'aria-label': '시간 변경', onchange: (e) => { setTimer({ limit: Number(e.target.value) }); ctx.rerender(); },
-    }, TIMER_LIMITS.map((m) => h('option', { value: String(m), selected: m === timer.limit }, `${m}분`)));
+      class: 'tm-limit', 'aria-label': '시간 변경', onchange: (e) => { setTime(b, sel.step, { limit: Number(e.target.value) }); ctx.rerender(); },
+    }, X.TIMER_LIMITS.map((m) => h('option', { value: String(m), selected: m === timer.limit }, `${m}분`)));
     limit.value = String(timer.limit);
     timerView.show({
       key: a ? 'ask' : timer.key,
@@ -1235,6 +1262,7 @@ export function createOx(ctx) {
       name: s ? s.name : '',
       subjects: s ? [...s.subjects] : [],
       sections: s ? [...s.sections] : [...X.DEFAULT_SECTIONS],
+      times: (s?.times || []).map(X.cleanTime), // 구분 순서대로 [한 문제, 더 하기]
       units,
       tab: subject || (s ? s.subjects[0] : null),
       bulk: '',
@@ -1246,7 +1274,7 @@ export function createOx(ctx) {
 
   const draftValue = () => {
     const d = ui.draft;
-    return { id: d.id, name: d.name, subjects: d.subjects, sections: d.sections, units: d.units };
+    return { id: d.id, name: d.name, subjects: d.subjects, sections: d.sections, times: d.sections.map((_, i) => X.cleanTime(d.times[i])), units: d.units };
   };
   const draftDirty = () => ui.draft && JSON.stringify(draftValue()) !== ui.draft.initial;
 
@@ -1276,6 +1304,9 @@ export function createOx(ctx) {
     try {
       const { id } = await ctx.api('ox/books', { op: 'save', book: { id: d.id, ...r.value } });
       const isNew = !d.id;
+      if (!isNew && JSON.stringify(r.value.times) !== JSON.stringify(JSON.parse(d.initial).times)) { // 책에서 시간을 새로 정했으면 이 기기에서 바꿔 둔 시간은 버린다
+        setTimer({ times: Object.fromEntries(Object.entries(timer.times).filter(([k]) => !k.startsWith(`${id}-`))) });
+      }
       ui.draft = null;
       ui.series = id;
       ui.subjects[id] = d.tab && r.value.subjects.includes(d.tab) ? d.tab : r.value.subjects[0]; // 고치던 과목을 보여 준다
@@ -1374,6 +1405,7 @@ export function createOx(ctx) {
       }, p.label))));
     d.sections.forEach((name, i) => {
       const lastOne = i === d.sections.length - 1 && d.sections.length > 1;
+      const [limit, extra] = X.cleanTime(d.times[i]);
       secCard.append(h('div', { class: 'ox-editrow' },
         h('span', { class: 'ox-editno' }, i + 1),
         textInput({ value: name, placeholder: `구분 ${i + 1}`, maxLength: X.SECTION_MAX, label: `구분 ${i + 1} 이름`, onInput: (v) => { d.sections[i] = v; } }),
@@ -1383,9 +1415,14 @@ export function createOx(ctx) {
             if (d.id && d.subjects.some((sub) => solvedIn(X.bookId(d.id, sub), null, i + 1))
               && !window.confirm(`'${name}' 구분에 기록이 있어요. 빼면 기록이 안 보이게 돼요(다시 늘리면 돌아와요). 뺄까요?`)) return;
             d.sections.pop();
+            d.times.length = Math.min(d.times.length, d.sections.length);
             ctx.rerender();
           },
-        }, '×') : h('span', { class: 'ox-del-space' })));
+        }, '×') : h('span', { class: 'ox-del-space' }),
+        h('div', { class: 'ox-timer ox-edittime' }, timePicks({ limit, extra }, (patch) => {
+          const [l, x] = X.cleanTime(d.times[i]); // 그릴 때 값 말고 지금 값에 얹는다 (글자를 치는 중이면 다시 안 그려서 옛날 값일 수 있다)
+          d.times[i] = [patch.limit ?? l, patch.extra ?? x];
+        }, `구분 ${i + 1} `))));
     });
     if (d.sections.length < X.MAX_SECTIONS) {
       secCard.append(h('button', { type: 'button', class: 'ox-btn soft small', onclick: () => { d.sections.push(''); ctx.rerender(); } }, '+ 구분 추가'));

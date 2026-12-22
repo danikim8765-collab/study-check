@@ -10,6 +10,7 @@
 //
 // sections: 단원 안의 문제 구분 (수분감은 STEP 1·2). 뉴런·시냅스는 목차를 받으면 실제 구성에 맞춘다.
 // match: 진도표 할 일에 이 낱말이 있으면 이 책으로 본다. (띄어쓰기는 무시. 숫자로 끝나는 낱말은 뒤에 숫자가 더 붙으면 안 맞는다)
+// times: 구분마다 문제 타이머의 처음 시간 [한 문제, 더 하기] (분). 학생이 바꾼 시간은 그 기기에 따로 남는다.
 
 export const SUBJECTS = [
   { id: 'algebra', name: '대수', short: '대수', match: ['대수'] },
@@ -18,6 +19,7 @@ export const SUBJECTS = [
 ];
 
 export const DEFAULT_SECTIONS = ['STEP 1', 'STEP 2'];
+const STEP_TIMES = [[5, 3], [10, 5]];
 export const MAX_SECTIONS = 6;
 
 const ALL = ['algebra', 'calc1', 'stats'];
@@ -78,16 +80,16 @@ const DRILLZERO_STATS = [
 ];
 
 export const SERIES = [
-  { id: 'sbg', name: '수분감', match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: SBG_ALGEBRA, calc1: SBG_CALC1, stats: SBG_STATS } },
-  { id: 'neuron', name: '뉴런', match: ['뉴런'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] } },
-  { id: 'synapse', name: '시냅스', match: ['시냅스'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] } },
+  { id: 'sbg', name: '수분감', match: ['수분감'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: SBG_ALGEBRA, calc1: SBG_CALC1, stats: SBG_STATS }, times: STEP_TIMES },
+  { id: 'neuron', name: '뉴런', match: ['뉴런'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] }, times: STEP_TIMES },
+  { id: 'synapse', name: '시냅스', match: ['시냅스'], subjects: ALL, sections: DEFAULT_SECTIONS, units: { algebra: [], calc1: [], stats: [] }, times: STEP_TIMES },
   {
     // '드릴제로'만 적힌 할 일은 1권으로 본다 (2권은 '드릴제로2'라고 적어야 한다)
     id: 'drillzero1', name: '드릴 제로 1', match: ['드릴제로1', '드릴제로'], subjects: ['stats'], sections: ['문제'],
-    units: { algebra: [], calc1: [], stats: DRILLZERO_STATS },
+    units: { algebra: [], calc1: [], stats: DRILLZERO_STATS }, times: [[10, 5]],
   },
   {
     id: 'drillzero2', name: '드릴 제로 2', match: ['드릴제로2'], subjects: ['stats'], sections: ['문제'],
-    units: { algebra: [], calc1: [], stats: DRILLZERO_STATS },
+    units: { algebra: [], calc1: [], stats: DRILLZERO_STATS }, times: [[10, 5]],
   },
 ];

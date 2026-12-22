@@ -165,6 +165,7 @@ const ADD_COLUMNS = [
   ['ox_marks', 'ans', 'TEXT'],          // 내 답
   ['checks', 'checked_by', 'TEXT'],     // 체크한 부모님 아이디
   ['requests', 'decided_by', 'TEXT'],   // 승인·거절한 부모님 아이디
+  ['ox_books', 'times', 'TEXT'],        // 구분마다 문제 타이머의 처음 시간
 ];
 let oxReady = null;
 function ensureOx(env) {
@@ -424,7 +425,7 @@ async function loadBooks(env) {
   const rows = await env.DB.prepare('SELECT * FROM ox_books ORDER BY created_at').all();
   return rows.results.map((r) => ({
     id: r.id, name: r.name, subjects: JSON.parse(r.subjects), sections: JSON.parse(r.sections),
-    units: JSON.parse(r.units), createdAt: r.created_at,
+    units: JSON.parse(r.units), ...(r.times ? { times: JSON.parse(r.times) } : {}), createdAt: r.created_at,
   }));
 }
 
@@ -432,7 +433,7 @@ const newUnitId = () => `u${randomB64(6).toLowerCase().replace(/[^a-z0-9]/g, '')
 
 /**
  * 학생이 추가한 책 저장·지우기.
- *   { op: 'save', book: { id?, name, subjects, sections, units } }  id가 없으면 새 책
+ *   { op: 'save', book: { id?, name, subjects, sections, units, times? } }  id가 없으면 새 책
  *   { op: 'delete', id }  그 책의 기록도 모두 지운다
  * 기본 책(수분감·뉴런·시냅스)은 고칠 수 없다.
  */
@@ -469,10 +470,10 @@ async function saveBook(env, request) {
   if (r.error) fail(400, 'bad_book', r.error);
   const v = r.value;
   await env.DB.prepare(
-    `INSERT INTO ox_books (id, name, subjects, sections, units, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO ox_books (id, name, subjects, sections, units, times, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET name = excluded.name, subjects = excluded.subjects, sections = excluded.sections,
-       units = excluded.units, updated_at = excluded.updated_at`,
-  ).bind(id, v.name, JSON.stringify(v.subjects), JSON.stringify(v.sections), JSON.stringify(v.units), now, now).run();
+       units = excluded.units, times = COALESCE(excluded.times, ox_books.times), updated_at = excluded.updated_at`,
+  ).bind(id, v.name, JSON.stringify(v.subjects), JSON.stringify(v.sections), JSON.stringify(v.units), v.times ? JSON.stringify(v.times) : null, now, now).run();
   return json({ id });
 }
 
