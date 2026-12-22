@@ -430,13 +430,28 @@ button.ox-cell:active { transform: scale(.93); }
 .ox-btn.soft { background: var(--t-blue-soft); color: var(--t-blue); }
 
 /* 화면 아래 표시 고르기 (탭 바로 위에 고정) */
-.ox-unit { padding-bottom: 260px; }
+.ox-unit { padding-bottom: 380px; }
 .ox-dock {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 6;
   bottom: calc(62px + env(safe-area-inset-bottom)); width: min(calc(100% - 24px), 528px);
   display: grid; gap: 6px; padding: 6px;
   background: var(--t-card); border-radius: 20px; box-shadow: 0 6px 24px rgba(0, 23, 51, .14);
 }
+/* 문제 타이머 */
+.ox-timer { display: grid; gap: 6px; padding: 2px 6px; border-radius: 14px; }
+.ox-timer-row { display: flex; align-items: center; gap: 6px; min-height: 36px; font-size: 13px; color: var(--t-sub); }
+.ox-timer-l { font-weight: 700; }
+.ox-timer-t { font-size: 18px; color: var(--t-text); font-variant-numeric: tabular-nums; }
+.ox-timer-limit {
+  margin-left: auto; border: 0; border-radius: 9px; background: var(--t-fill); color: var(--t-text);
+  font-family: inherit; font-size: 16px; min-height: 34px; padding: 2px 6px;
+}
+.ox-timer-btn { border: 0; border-radius: 9px; background: var(--t-fill); color: var(--t-sub); font-size: 13px; font-weight: 700; min-height: 34px; padding: 4px 11px; }
+.ox-timer-btn.go { background: var(--t-blue-soft); color: var(--t-blue); }
+.ox-timer.over { background: var(--t-amber-soft); padding: 6px 10px 10px; }
+.ox-timer-msg { margin: 0; font-size: 14px; font-weight: 600; color: var(--t-text); }
+.ox-timer-acts { display: flex; gap: 6px; }
+.ox-timer-acts .ox-btn { flex: 1; }
 .ox-seg.dock { margin: 0; padding: 3px; border-radius: 12px; }
 .ox-seg.dock button { min-height: 32px; padding: 5px 4px; font-size: 14px; border-radius: 9px; }
 .ox-brushbar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
