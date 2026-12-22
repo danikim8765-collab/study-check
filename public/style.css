@@ -69,6 +69,13 @@ body {
   letter-spacing: -0.01em;
   padding-bottom: calc(72px + env(safe-area-inset-bottom));
 }
+/* 홈 화면에 추가한 앱: 아이폰이 맨 위로 지나가는 내용을 흐리게 덮는다 → 위에 배경색 띠를 고정해 깔끔하게 가린다 */
+@media (display-mode: standalone) {
+  body::before {
+    content: ""; position: fixed; top: 0; left: 0; right: 0; z-index: 4;
+    height: max(env(safe-area-inset-top), 8px); background: var(--bg);
+  }
+}
 button, input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
