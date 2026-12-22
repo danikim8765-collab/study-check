@@ -550,6 +550,14 @@ try {
   assert.deepEqual(await mom.evaluate(() => fetch('api/state').then((r) => r.json()).then((st) => st.ox.books[0].times)), [[3, 5, 1], [10, 5, 5], [15, 10, 1]]); // 다른 기기에서도 같은 시간
   step('학생: 책 이름 바꾸고 과목 추가, 기록 유지');
 
+  // 마지막으로 보던 책·과목은 앱을 새로 열어도 그대로 (직접 추가한 책 포함)
+  await kid.reload();
+  await kid.waitForSelector('#loading', { state: 'hidden' });
+  await kid.click('.tab[data-view=ox]');
+  await kid.waitForSelector('.ox-home .ox-chip.on:has-text("쎈 수학")');
+  assert.equal(await kid.textContent('.ox-home .ox-seg button.on'), '대수');
+  step('학생: 새로고침해도 마지막으로 보던 책·과목부터');
+
   // 29. 부모님: 추가한 책을 볼 수만 (추가·고치기 없음, 서버도 거부)
   await mom.waitForSelector('.ox-chip:has-text("쎈 수학")');
   assert.equal(await mom.locator('.ox-chip.add').count(), 0);
