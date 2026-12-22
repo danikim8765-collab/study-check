@@ -385,6 +385,7 @@ export function createOx(ctx) {
   // ask: 답을 넣는 중 { items, i, given: { 'step/num': 답 }, buf, next, off, back } (이때는 시간이 안 간다)
   const timer = { on: false, limit: 10, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, extra: 5, times: {}, batch: [], ask: null };
   let timerRang = false;
+  let slideDir = 1;       // 화면을 넘기는 쪽 (1 다음, -1 앞)
   let timerFresh = false; // 처음 푸는 문제로 막 넘어왔나 (첨벙)
   let wakeLock = null;
   try { Object.assign(timer, JSON.parse(localStorage.getItem(TIMER_KEY) || '{}')); } catch { /* 처음부터 */ }
@@ -395,8 +396,8 @@ export function createOx(ctx) {
   const timerUsed = () => timer.base + (timer.since ? Math.max(0, Date.now() - timer.since) : 0);
   const timerLeft = () => timer.limit * MIN + timer.ext - timerUsed();
   const timerOver = () => timer.on && !!timer.key && !timer.ask && timerLeft() <= 0;
-  const timerText = () => {
-    const sec = Math.max(0, Math.ceil(timerLeft() / 1000)); // 다 되면 0:00에서 멈춘다 (넘긴 시간은 안 보여준다)
+  const timerText = (left = timerLeft()) => {
+    const sec = Math.max(0, Math.ceil(left / 1000)); // 다 되면 0:00에서 멈춘다 (넘긴 시간은 안 보여준다)
     return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   };
   const timerRatio = () => Math.min(1, Math.max(0, timerLeft() / (timer.limit * MIN + timer.ext)));
@@ -462,7 +463,7 @@ export function createOx(ctx) {
       ctx.rerender();
     }
   }
-  const timerView = createTimerView(h, { tap: timerPause, double: timerDouble, swipe: timerSwipe });
+  const timerView = createTimerView(h, { tap: timerPause, double: timerDouble, swipe: timerSwipe, peek: timerPeek });
   timerRang = timerOver();
   setInterval(timerTick, 1000);
   document.addEventListener('visibilitychange', () => { timerTick(); keepAwake(); });
@@ -519,39 +520,56 @@ export function createOx(ctx) {
     ctx.rerender();
   }
 
-  /** 옆으로 밀기: 1 = 다 풀었어요(다음), -1 = 앞 문제로 */
-  function timerSwipe(dir) {
+  /** 옆으로 밀면 무슨 일이 일어나나 (1 = 다 풀었어요, -1 = 앞으로). 갈 데가 없으면 null */
+  function swipePlan(dir) {
     const b = curBook();
     const u = ui.unit;
     const sel = timerSel(b, u);
-    if (timer.ask) { if (dir < 0) askBack(); return; }
-    if (!sel || !timer.key) return;
+    if (!sel || !timer.key) return null;
+    // 잘못 밀어서 답 화면이 나왔을 때: 아직 아무 답도 안 넣었으면 풀던 문제로 돌아간다
+    if (timer.ask) return dir < 0 && timer.ask.back && !Object.keys(timer.ask.given).length ? { back: true, to: sel } : null;
     if (dir < 0) {
-      const prev = prevCell(b, u, sel.step, sel.num, { all: !ansMode(b, u) });
-      if (prev) { setTimerSel(b, u, prev); ctx.rerender(); }
-      return;
+      const to = prevCell(b, u, sel.step, sel.num, { all: !ansMode(b, u) });
+      return to && { to };
     }
     const next = timerNext(b, u, sel);
     const batch = [...timer.batch.filter((c) => cellKey(c) !== cellKey(sel)), { step: sel.step, num: sel.num }];
-    const due = askDue(b, sel, next);
-    setTimer({ batch, ...(timer.paused ? { paused: false, since: null } : {}) }); // 멈춘 채로 밀어도 다음 문제는 바로 잰다
-    if (due) { timerAsk(batch, next, { back: true }); return; }
-    setTimerSel(b, u, next);
+    return { to: next, batch, ask: askDue(b, sel, next) };
+  }
+  function timerSwipe(dir) {
+    const plan = swipePlan(dir);
+    if (!plan) return;
+    slideDir = dir;
+    if (plan.back) {
+      setTimer({ ask: null, since: Date.now(), batch: timer.batch.filter((c) => cellKey(c) !== cellKey(plan.to)) });
+    } else {
+      if (plan.batch) setTimer({ batch: plan.batch, ...(timer.paused ? { paused: false, since: null } : {}) }); // 멈춘 채로 밀어도 다음 문제는 바로 잰다
+      if (plan.ask) { timerAsk(plan.batch, plan.to, { back: true }); return; }
+      setTimerSel(curBook(), ui.unit, plan.to);
+    }
     ctx.rerender();
+  }
+  /** 미는 동안 옆에 보일 화면 */
+  function timerPeek(dir) {
+    const plan = swipePlan(dir);
+    if (!plan) return null;
+    const b = curBook();
+    const u = ui.unit;
+    if (plan.ask) {
+      const items = askItems(plan.batch);
+      return { where: timerWhere(b, u, items[0].step), sheet: askSheet(b, u, { items, i: 0, given: {}, buf: '' }) };
+    }
+    const { step, num } = plan.to;
+    const was = plan.back ? { base: timer.base, ext: timer.ext } : timer.spent[nkey(b, u, step, num)];
+    const all = timeFor(b, step).limit * MIN + (was?.ext || 0);
+    const left = Math.max(0, all - (was?.base || 0));
+    return { num, where: timerWhere(b, u, step), text: timerText(left), ratio: left / all, over: !left, fresh: !was };
   }
 
+  const askItems = (cells) => cells.map(({ step, num }) => ({ step, num })).sort((p, q) => p.step - q.step || p.num - q.num);
   /** 답 넣는 화면으로 넘어간다. off: 넣고 나면 타이머를 끈다, back: 오른쪽으로 밀면 풀던 문제로 돌아간다 */
   function timerAsk(cells, next, { off = false, back = false } = {}) {
-    const items = cells.map(({ step, num }) => ({ step, num })).sort((x, y) => x.step - y.step || x.num - y.num);
-    setTimer({ base: timerUsed(), since: null, ask: { items, i: 0, given: {}, buf: '', next, off, back } });
-    ctx.rerender();
-  }
-  /** 잘못 밀었을 때: 아직 아무 답도 안 넣었으면 풀던 문제로 돌아가서 이어서 잰다 */
-  function askBack() {
-    const { back, given } = timer.ask;
-    if (!back || Object.keys(given).length) return;
-    const sel = timerSel(curBook(), ui.unit);
-    setTimer({ ask: null, since: Date.now(), batch: timer.batch.filter((c) => cellKey(c) !== cellKey(sel)) });
+    setTimer({ base: timerUsed(), since: null, ask: { items: askItems(cells), i: 0, given: {}, buf: '', next, off, back } });
     ctx.rerender();
   }
   const setAsk = (patch) => { setTimer({ ask: { ...timer.ask, ...patch } }); ctx.rerender(); };
@@ -658,8 +676,7 @@ export function createOx(ctx) {
   }
 
   /** 답 넣는 화면 */
-  function askSheet(b, u) {
-    const a = timer.ask;
+  function askSheet(b, u, a) {
     const cur = a.items[a.i];
     const kind = askKind(b, u, cur);
     const many = a.items.length > 1;
@@ -723,13 +740,14 @@ export function createOx(ctx) {
       paused: timer.paused,
       over,
       asking: !!a,
-      from: timer.key,
+      dir: slideDir,
       splash,
       acts: a ? [] : over
         ? [timer.ext ? null : pill(`+${timer.extra}분`, timerExtend, 'more'), pill(recorded ? '넘어가기' : '△ 넘어가기', timerSkip, 'go')]
         : timer.paused ? [h('span', { class: 'tm-pill' }, '시간 변경', limit), pill('끄기', timerStop)] : [],
-      sheet: a ? askSheet(b, u) : null,
+      sheet: a ? askSheet(b, u, a) : null,
     });
+    slideDir = 1;
   }
 
   // ---------- 정답 자동 채점 ----------

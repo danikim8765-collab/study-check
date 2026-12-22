@@ -1009,6 +1009,18 @@ try {
   await shot(kid, '30-timer');
   await at(2);
   await kid.waitForFunction(() => document.querySelector('.ox-timer-t').textContent === '3:00');
+  await kid.mouse.move(300, 420);                                    // 손가락을 따라 다음 화면이 옆에 붙어 온다
+  await kid.mouse.down();
+  await kid.mouse.move(150, 422, { steps: 5 });
+  assert.equal(await kid.evaluate(() => Math.round(document.querySelector('.tm > .tm-stage').getBoundingClientRect().left)), -150);
+  assert.equal(await kid.evaluate(() => Math.round(document.querySelector('.tm-ghost').getBoundingClientRect().left)), 240);
+  assert.equal(await kid.textContent('.tm-ghost .tm-no'), '2번');
+  await kid.mouse.move(270, 422, { steps: 5 });                      // 되돌려 놓으면 그대로
+  await kid.mouse.up();
+  await kid.waitForSelector('.tm-ghost', { state: 'detached' });
+  assert.equal(await timerNo(), '1번');
+  assert.equal(await timeLeft(), '3:00');
+  assert.equal(await kid.locator('.tm.paused').count(), 0);
   await swipe(1);                                                    // 다음 번호: 새로 재고, 돌아오면 이어서
   assert.equal(await timerNo(), '2번');
   assert.equal(await timeLeft(), '5:00');

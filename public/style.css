@@ -738,13 +738,16 @@ body.timing { overflow: hidden; }
 }
 .tm-mint { position: absolute; inset: 0; background: var(--tm-mint); transition: transform 1s linear, opacity .2s; }
 .tm-fx { position: absolute; inset: 0; width: 100%; height: 100%; }
-.tm.splash .tm-mint, .tm.flood .tm-mint, .tm.red .tm-mint { opacity: 0; transition: none; }
-.tm.red { background: var(--tm-red); color: #fff; }
-.tm-stage { position: absolute; inset: 0; transition: transform .32s cubic-bezier(.3, .8, .3, 1); }
-.tm.asking .tm-stage { transform: translateX(-100%); }
+.splash > .tm-stage .tm-mint, .flood > .tm-stage .tm-mint, .red > .tm-stage .tm-mint { opacity: 0; transition: none; }
+.tm.red, .tm-ghost.red { background: var(--tm-red); color: #fff; }
+.tm-stage { position: absolute; inset: 0; will-change: transform; }
+/* 넘어가는 화면: 옆에 붙어서 같이 움직인다 */
+.tm-ghost { position: absolute; inset: 0; background: var(--tm-bg); color: var(--tm-ink); box-shadow: 0 0 28px rgba(0, 0, 0, .14); will-change: transform; }
+.tm-ghost .tm-mint, .tm-ghost .tm-t { transition: none; }
+.tm-ghost .tm-acts.tm-acts { animation: none !important; }
 .tm-face { position: absolute; inset: 0; display: grid; place-content: center; }
 .tm-face.white { color: #fff; visibility: hidden; }
-.tm.flood .tm-face.white { visibility: visible; }
+.flood > .tm-stage .tm-face.white { visibility: visible; }
 .tm-t { font-size: min(32vw, 46vh); line-height: 1; font-weight: 600; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tm-top {
   position: absolute; top: calc(24px + env(safe-area-inset-top)); left: calc(28px + env(safe-area-inset-left)); right: 28px;
@@ -753,9 +756,9 @@ body.timing { overflow: hidden; }
 .tm-logo { width: 26px; height: 26px; flex: none; }
 .tm-no { font-size: 22px; font-weight: 700; flex: none; }
 .tm-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 17px; font-weight: 500; opacity: .6; }
-.tm.splash .tm-t { transition: none; }
-.tm.paused .tm-t { opacity: .35; }
-.tm.paused .tm-mint { opacity: .5; }
+.splash > .tm-stage .tm-t { transition: none; }
+.paused > .tm-stage .tm-t { opacity: .35; }
+.paused > .tm-stage .tm-mint { opacity: .5; }
 .tm-tap { position: absolute; inset: 0; border: 0; background: none; pointer-events: none; }
 .tm-tap:focus { outline: none; }
 .tm-tap:focus-visible { outline: 3px solid var(--primary); outline-offset: -8px; }
@@ -769,20 +772,14 @@ body.timing { overflow: hidden; }
 .tm-pill:active { transform: scale(.97); }
 .tm-limit { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
 .tm-pill:focus-visible, .tm-pill:focus-within { outline: 3px solid var(--primary); outline-offset: 2px; }
-.tm.over .tm-pill { box-shadow: none; background: rgba(0, 0, 0, .22); color: #fff; }
-.tm.over .tm-pill.go { background: #fff; color: #b3151b; padding: 0 44px; }
-.tm.over .tm-pill:focus-visible { outline-color: #fff; }
+.over > .tm-stage .tm-pill { box-shadow: none; background: rgba(0, 0, 0, .22); color: #fff; }
+.over > .tm-stage .tm-pill.go { background: #fff; color: #b3151b; padding: 0 44px; }
+.over > .tm-stage .tm-pill:focus-visible { outline-color: #fff; }
 /* 빨간 물이 거의 다 찼을 때 버튼이 올라온다 */
-.tm.flood .tm-acts { animation: tm-up .3s 1.5s both; }
+.flood > .tm-stage .tm-acts { animation: tm-up .3s 1.5s both; }
 @keyframes tm-up { from { opacity: 0; visibility: hidden; transform: translateY(16px); } to { opacity: 1; visibility: visible; transform: none; } }
-/* 답 넣는 화면: 옆에서 밀려 들어오고, 다 넣으면 왼쪽으로 비킨다 */
-.tm-page { position: absolute; inset: 0; background: var(--tm-bg); cursor: default; }
-.tm-page.enter { animation: tm-in .32s cubic-bezier(.3, .8, .3, 1) both; }
-.tm-page.leave { animation: tm-out .3s ease-in both; }
-.tm-page.back { animation: tm-back .3s ease-in both; }
-@keyframes tm-in { from { transform: translateX(100%); } }
-@keyframes tm-out { to { transform: translateX(-100%); } }
-@keyframes tm-back { to { transform: translateX(100%); } }
+/* 답 넣는 화면 */
+.tm-page { position: absolute; inset: 0; background: var(--tm-bg); cursor: default; will-change: transform; }
 .tm-sheet { height: 100%; padding: calc(70px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); }
 .tm-ask { display: grid; grid-template-rows: 1fr auto; height: 100%; width: min(100%, 600px); margin: 0 auto; }
 .tm-ask-main { display: grid; place-content: center; justify-items: center; gap: 24px; }
@@ -804,7 +801,7 @@ body.timing .toast { bottom: auto !important; top: calc(76px + env(safe-area-ins
   .tm-no { font-size: 20px; }
   .tm-where { font-size: 15px; }
   .tm-pill { min-height: 58px; padding: 0 26px; font-size: 18px; }
-  .tm.over .tm-pill.go { padding: 0 34px; }
+  .over > .tm-stage .tm-pill.go { padding: 0 34px; }
 }
 @media (max-height: 500px) { /* 폰 가로 */
   .tm-top { top: 14px; }

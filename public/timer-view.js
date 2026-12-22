@@ -1,5 +1,5 @@
 // 문제 타이머의 전체 화면 그림: 가운데 시간, 민트 물(남은 시간), 켜질 때 첨벙, 끝날 때 빨간 물.
-// 답 넣는 화면은 옆에서 밀려 들어오는 다른 화면이다.
+// 옆으로 밀면 책장처럼 손가락을 따라 다음 화면(다음·앞 문제, 답 넣는 화면)이 붙어서 넘어온다.
 // 시간 계산과 기록은 ox-ui.js가 맡고, 여기는 받은 상태를 그리고 손짓(한 번·두 번 터치, 밀기)만 알려 준다.
 
 import { morph } from './morph.js';
@@ -9,12 +9,12 @@ const SPLASH = 1.7;      // 첨벙이 다 가라앉는 시간
 const RISE = 1.9;        // 빨간 물이 화면을 덮는 시간
 const DOUBLE = 320;      // 이 안에 다시 누르면 두 번 터치(ms)
 const SWIPE = 60;        // 이만큼 밀어야 넘어간다(px)
-const SLIDE = 0.24;      // 답 화면이 비켜난 다음에 첨벙
+const EASE = 'cubic-bezier(.2, .8, .25, 1)';
 
 const clock = () => Number(document.timeline.currentTime ?? performance.now()) / 1000;
 const spring = (t, f, d) => (t <= 0 ? 0 : 1 - Math.exp(-d * t) * Math.cos(f * 2 * Math.PI * t));
 
-/** on: { tap(), double(), swipe(dir) }  dir 1 = 다음, -1 = 앞 */
+/** on: { tap(), double(), swipe(dir), peek(dir) }  dir 1 = 다음, -1 = 앞. peek: 그쪽으로 밀면 나올 화면 (없으면 null) */
 export function createTimerView(h, on) {
   const logo = () => { // 사이드바의 공부 체크 마크와 같은 것
     const el = document.querySelector('.side-logo').cloneNode(true);
@@ -22,11 +22,11 @@ export function createTimerView(h, on) {
     el.setAttribute('aria-hidden', 'true');
     return el;
   };
-  const face = (white) => {
+  const face = (white, live = !white) => {
     const no = h('b', { class: 'tm-no' });
     const where = h('span', { class: 'tm-where' });
     const top = h('div', { class: 'tm-top' }, logo(), no, where);
-    const t = white ? h('div', { class: 'tm-t' }) : h('div', { class: 'tm-t ox-timer-t', role: 'timer' });
+    const t = live ? h('div', { class: 'tm-t ox-timer-t', role: 'timer' }) : h('div', { class: 'tm-t' });
     const el = h('div', { class: `tm-face${white ? ' white' : ''}` }, top, t);
     if (white) el.setAttribute('aria-hidden', 'true');
     return { el, no, where, t };
@@ -39,13 +39,14 @@ export function createTimerView(h, on) {
   const prevBtn = h('button', { type: 'button', class: 'tm-sr', onclick: () => on.swipe(-1) }, '앞 문제');
   const nextBtn = h('button', { type: 'button', class: 'tm-sr', onclick: () => on.swipe(1) }, '다 풀었어요');
   const acts = h('div', { class: 'tm-acts' });
-  const stage = h('div', { class: 'tm-stage' }, mint, canvas, dark.el, white.el);
+  const stage = h('div', { class: 'tm-stage' }, mint, canvas, dark.el, white.el, acts);
   const pageWhere = h('span', { class: 'tm-where' });
   const sheet = h('div', { class: 'tm-sheet' });
-  const page = h('div', { class: 'tm-page' }, h('div', { class: 'tm-top' }, logo(), pageWhere), sheet);
+  const pageTop = (where) => h('div', { class: 'tm-top' }, logo(), where);
+  const page = h('div', { class: 'tm-page' }, pageTop(pageWhere), sheet);
   page.hidden = true;
   const root = h('div', { class: 'tm', role: 'dialog', 'aria-label': '문제 타이머' },
-    stage, tapBtn, prevBtn, nextBtn, acts, page);
+    stage, tapBtn, prevBtn, nextBtn, page);
   root.hidden = true;
   document.body.append(root);
 
@@ -178,46 +179,119 @@ export function createTimerView(h, on) {
     requestAnimationFrame(frame);
   }
 
-  // ---------- 답 넣는 화면 ----------
+  // ---------- 화면 넘기기 ----------
 
-  function clearPage() {
-    page.className = 'tm-page';
-    page.hidden = true;
-    page.inert = false;
-    sheet.textContent = '';
+  const x = (px) => `translateX(${px}px)`;
+  const layer = () => (state.asking ? page : stage); // 지금 보이는 화면
+  let drag = null;        // 미는 중 { x, at, dx, dir, peek }
+  let endSlide = () => {}; // 넘어가던 화면을 바로 끝낸다
+
+  /** 지금 화면을 그대로 떠서, 다음 화면을 그리는 동안 옆으로 비켜나게 한다 */
+  function snapshot() {
+    const el = layer().cloneNode(true);
+    el.style.transform = '';
+    el.querySelectorAll('.ox-timer-t').forEach((t) => { t.classList.remove('ox-timer-t'); t.removeAttribute('role'); });
+    const cv = el.querySelector('canvas');
+    if (cv && fx && canvas.width) cv.getContext('2d').drawImage(canvas, 0, 0);
+    const ghost = h('div', { class: `tm-ghost ${[...root.classList].filter((c) => c !== 'tm' && c !== 'asking').join(' ')}`, 'aria-hidden': 'true' }, el);
+    ghost.inert = true;
+    return ghost;
   }
-  function openPage(fresh) {
-    if (fresh) { clearPage(); page.classList.add('enter'); }
-    page.hidden = false;
+
+  /** out은 비켜나고 into가 그 옆에 붙어서 들어온다. from: 손가락이 이미 밀어 둔 만큼. 걸리는 시간(초)을 돌려준다 */
+  function slide(out, into, dir, from, done) {
+    const w = root.clientWidth;
+    const duration = still.matches ? 1 : 160 + 200 * (1 - Math.min(1, Math.abs(from) / w));
+    const opt = { duration, easing: EASE };
+    const a = out.animate([{ transform: x(from) }, { transform: x(-dir * w) }], { ...opt, fill: 'forwards' });
+    const b = into.animate([{ transform: x(from + dir * w) }, { transform: x(0) }], opt);
+    endSlide = () => { endSlide = () => {}; a.cancel(); b.cancel(); done(); };
+    a.onfinish = endSlide;
+    return duration / 1000;
   }
-  /** 답을 다 넣었으면 왼쪽으로 비키고, 되돌아가면 오른쪽으로 나간다 */
-  function closePage(back) {
-    page.className = `tm-page ${back ? 'back' : 'leave'}`;
-    page.inert = true;
-    if (back) return;
-    stage.style.transition = 'none'; // 다음 문제는 답 화면 밑에 바로 와 있다
-    stage.getBoundingClientRect();
-    requestAnimationFrame(() => { stage.style.transition = ''; });
+
+  /** 밀면 나올 화면을 옆에 붙인다 */
+  function openPeek(dir) {
+    drag.dir = dir;
+    drag.peek?.remove();
+    const p = on.peek(dir);
+    if (!p) { drag.peek = null; return; }
+    const f = p.sheet ? null : face(false, false);
+    if (f) {
+      put(f.no, `${p.num}번`);
+      put(f.where, p.where);
+      put(f.t, p.fresh ? '' : p.text); // 처음 푸는 문제는 빈 화면으로 들어와서 첨벙
+    }
+    const level = h('div', { class: 'tm-mint' });
+    level.style.transform = `translateY(${p.fresh ? 100 : (1 - p.ratio) * 100}%)`;
+    drag.peek = h('div', { class: `tm-ghost${p.over ? ' over red' : ''}`, 'aria-hidden': 'true' },
+      f ? h('div', { class: 'tm-stage' }, level, f.el) : h('div', { class: 'tm-page' }, pageTop(h('span', { class: 'tm-where' }, p.where)), h('div', { class: 'tm-sheet' }, p.sheet)));
+    drag.peek.inert = true;
+    root.append(drag.peek);
   }
-  page.addEventListener('animationend', (e) => {
-    if (e.target !== page) return;
-    if (page.classList.contains('enter')) page.classList.remove('enter'); else clearPage();
-  });
+  function moveDrag(px) {
+    const dir = px < 0 ? 1 : -1;
+    if (dir !== drag.dir) openPeek(dir);
+    drag.dx = drag.peek ? px : px * 0.22; // 더 넘길 화면이 없으면 뻑뻑하게
+    layer().style.transform = x(drag.dx);
+    if (drag.peek) drag.peek.style.transform = x(drag.dx + dir * root.clientWidth);
+  }
+  function dropDrag(go) {
+    const { dir, dx, peek } = drag;
+    layer().style.transform = '';
+    if (go && peek) {
+      peek.remove();
+      on.swipe(dir); // 이 안에서 show가 불려 dx부터 이어서 넘긴다
+      drag = null;
+      return;
+    }
+    drag = null;
+    const cur = layer();
+    if (peek) slide(peek, cur, -dir, dx + dir * root.clientWidth, () => peek.remove());
+    else cur.animate([{ transform: x(dx) }, { transform: x(0) }], { duration: 200, easing: EASE });
+  }
 
   // ---------- 손짓 ----------
 
   let down = null;
+  let dragged = false;
   let lastTap = -1e9;
   root.addEventListener('pointerdown', (e) => {
-    down = e.isPrimary && !e.target.closest('.tm-acts, .tm-page button') ? { x: e.clientX, y: e.clientY } : null;
+    if (!e.isPrimary) return;
+    dragged = false;
+    down = e.target.closest('.tm-acts') ? null : { x: e.clientX, y: e.clientY, id: e.pointerId };
   });
-  root.addEventListener('pointercancel', () => { down = null; });
+  root.addEventListener('pointermove', (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    const dx = e.clientX - down.x;
+    const dy = e.clientY - down.y;
+    if (!drag) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+      if (Math.abs(dy) > Math.abs(dx)) { down = null; return; }
+      endSlide();
+      dragged = true;
+      drag = { dx: 0, dir: 0, peek: null, trail: [] };
+      try { root.setPointerCapture(e.pointerId); } catch { /* 손가락이 이미 떨어졌다 */ }
+    }
+    drag.trail = [...drag.trail.filter((t) => e.timeStamp - t.at < 90), { at: e.timeStamp, x: e.clientX }];
+    moveDrag(dx);
+  });
+  // 밀다가 놓은 자리에 있던 버튼은 눌리지 않게
+  root.addEventListener('click', (e) => { if (dragged && e.detail) { e.stopPropagation(); e.preventDefault(); } }, true);
+  root.addEventListener('pointercancel', () => { down = null; if (drag) dropDrag(false); });
   root.addEventListener('pointerup', (e) => {
-    if (!down || !e.isPrimary) return;
+    if (!down || e.pointerId !== down.id) return;
     const dx = e.clientX - down.x;
     const dy = e.clientY - down.y;
     down = null;
-    if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy) * 1.3) { lastTap = -1e9; on.swipe(dx < 0 ? 1 : -1); return; }
+    if (drag) {
+      lastTap = -1e9;
+      const first = drag.trail[0];
+      const speed = first && e.timeStamp > first.at ? (e.clientX - first.x) / (e.timeStamp - first.at) : 0; // 짧게 튕겨도 넘어가게
+      const way = -drag.dir;
+      dropDrag((Math.abs(dx) > SWIPE && speed * way > -0.3) || (Math.abs(dx) > 24 && speed * way > 0.25));
+      return;
+    }
     if (state.over || state.asking || Math.abs(dx) > 14 || Math.abs(dy) > 14) return;
     if (e.timeStamp - lastTap < DOUBLE) { lastTap = -1e9; on.double(); return; }
     lastTap = e.timeStamp;
@@ -238,9 +312,12 @@ export function createTimerView(h, on) {
     mint.style.transform = `translateY(${((1 - ratio) * 100).toFixed(3)}%)`;
   }
 
-  /** s: { key, num, where, text, ratio, paused, over, asking, acts: [노드], sheet: 노드|null, from: 답 화면으로 넘어오기 전 문제, splash } */
+  /** s: { key, num, where, text, ratio, paused, over, asking, acts: [노드], sheet: 노드|null, dir: 넘기는 쪽, splash } */
   function show(s) {
     const was = root.hidden ? {} : state;
+    const turn = was.key !== undefined && was.key !== s.key;
+    if (turn) endSlide();
+    const ghost = turn ? snapshot() : null;
     state = { ...s };
     root.hidden = false;
     document.body.classList.add('timing');
@@ -256,12 +333,19 @@ export function createTimerView(h, on) {
     tapBtn.setAttribute('aria-label', s.paused ? '계속' : '멈춤');
     tapBtn.disabled = prevBtn.disabled = nextBtn.disabled = !!(s.over || s.asking);
     morph(acts, h('div', null, s.acts));
-    if (s.asking) {
-      openPage(!was.asking);
-      put(pageWhere, s.where);
-      morph(sheet, h('div', null, s.sheet));
-    } else if (was.asking) closePage(was.from === s.key);
-    if (s.splash) play('splash', was.asking ? SLIDE : 0);
+    page.hidden = !s.asking;
+    stage.style.visibility = s.asking ? 'hidden' : '';
+    if (s.asking) put(pageWhere, s.where);
+    morph(sheet, h('div', null, s.sheet));
+    let wait = 0;
+    if (turn) {
+      mint.style.transition = 'none'; // 앞 문제의 물 높이에서 움직여 오지 않게
+      mint.getBoundingClientRect();
+      requestAnimationFrame(() => { mint.style.transition = ''; });
+      root.append(ghost);
+      wait = slide(ghost, layer(), s.dir || 1, drag?.dx || 0, () => ghost.remove());
+    }
+    if (s.splash) play('splash', wait);
     else if (s.over && !was.over) { if (was.key === s.key) play('flood'); else settle(); }
     else if (!s.over && (was.over || (fx && was.key !== s.key))) settle();
     if (was.key === undefined) tapBtn.focus({ preventScroll: true });
@@ -271,7 +355,12 @@ export function createTimerView(h, on) {
     if (root.hidden) return;
     state = {};
     settle();
-    clearPage();
+    endSlide();
+    drag?.peek?.remove();
+    drag = down = null;
+    stage.style.transform = page.style.transform = '';
+    page.hidden = true;
+    sheet.textContent = '';
     root.hidden = true;
     document.body.classList.remove('timing');
     for (const el of document.body.children) if (el !== root) el.inert = false;
