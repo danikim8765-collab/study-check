@@ -8,6 +8,7 @@ import { createTimerView } from './timer-view.js';
 
 const QUEUE_KEY = 'studycheck.oxQueue';
 const TIMER_KEY = 'studycheck.oxTimer';
+const BOOK_KEY = 'studycheck.oxBook';        // 마지막으로 보던 책·과목 (다음에 들어올 때 그 책부터)
 const MIN = 60000;
 const TIMER_BATCH = 5;                      // 시험처럼 푸는 구분은 이만큼 풀고 답을 한꺼번에 넣는다
 const TIMER_STALE = 120 * MIN;              // 켜 둔 채 잊어버린 타이머는 저절로 끈다
@@ -60,6 +61,22 @@ export function createOx(ctx) {
     noteDraft: {},           // 문제마다 쓰다 만 코멘트
     noteOpen: null,          // 다시 볼 문제에서 코멘트 쓰기를 펼친 문제
   };
+
+  // ---------- 마지막으로 보던 책 ----------
+
+  let savedBook = '';
+  try {
+    savedBook = localStorage.getItem(BOOK_KEY) || '';
+    const { series, subjects } = JSON.parse(savedBook || '{}');
+    if (series) ui.series = series; // 직접 추가한 책은 기록을 받아 온 뒤(setRaw)에야 목록에 생긴다
+    Object.assign(ui.subjects, subjects);
+  } catch { /* 처음부터 */ }
+  function rememberBook() {
+    const next = JSON.stringify({ series: ui.series, subjects: ui.subjects });
+    if (next === savedBook) return;
+    savedBook = next;
+    try { localStorage.setItem(BOOK_KEY, next); } catch { /* 저장 불가: 메모리에만 */ }
+  }
 
   // ---------- 저장 ----------
 
@@ -1486,6 +1503,7 @@ export function createOx(ctx) {
   let scrolledSel = '';
   function render(area) {
     const screens = { home: homeScreen, unit: unitScreen, review: reviewScreen, days: daysScreen, edit: editScreen };
+    rememberBook();
     const kids = (screens[ui.screen] || homeScreen)();
     // 통째로 갈아끼우지 않고 바뀐 곳만 고친다 (누를 때마다 깜빡이지 않게)
     morph(area, h('div', null, h('div', { class: `ox ox-${ui.screen}` }, kids)));
