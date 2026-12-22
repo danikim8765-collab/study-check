@@ -63,6 +63,11 @@ async function phone(viewport = { width: 390, height: 844 }, colorScheme = 'ligh
 }
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); };
 const total = (page) => page.textContent('#totalAmount');
+/** 로그인 창이 열리고 커서가 아이디 칸으로 옮겨 갈 때(50ms 뒤)까지 기다린다. 그 전에 치면 비밀번호가 아이디 칸에 들어갈 수 있다 */
+const loginReady = async (page) => {
+  await page.waitForSelector('#loginDialog[open]');
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+};
 const step = (s) => console.log('✓', s);
 
 try {
@@ -91,7 +96,7 @@ try {
 
   // 4. 엄마 계정 만들기 (계정이 하나도 없으면 바로 '계정 만들기')
   await mom.click('#roleBtn');
-  await mom.waitForSelector('#loginDialog[open]');
+  await loginReady(mom);
   assert.match(await mom.textContent('#loginTitle'), /계정 만들기/);
   await mom.fill('#loginName', '엄마');
   await mom.fill('#pw1', 'secret123');
@@ -112,7 +117,7 @@ try {
 
   // 5. 학생 폰에서 엄마 아이디로 로그인 시도 → 틀림
   await kid.click('#roleBtn');
-  await kid.waitForSelector('#loginDialog[open]');
+  await loginReady(kid);
   assert.match(await kid.textContent('#loginTitle'), /^로그인$/);
   assert.equal(await kid.isVisible('#pw2'), false);
   await kid.fill('#loginName', '엄마');
@@ -286,6 +291,7 @@ try {
 
   // 16. 다시 로그인 (아이디 앞뒤 띄어쓰기는 상관없음)
   await mom.click('#roleBtn');
+  await loginReady(mom);
   await mom.fill('#loginName', ' 엄마 ');
   await mom.fill('#pw1', 'secret123');
   await mom.click('#loginSubmit');
@@ -577,7 +583,7 @@ try {
 
   // 32. 학생 계정 만들기 (오답 화면에서 누르면 '학생'이 골라져 있음)
   await kid.click('.ox-keyhint .ox-btn');
-  await kid.waitForSelector('#loginDialog[open]');
+  await loginReady(kid);
   assert.match(await kid.textContent('#loginTitle'), /계정 만들기/);
   assert.match(await kid.textContent('.role-opt.on'), /학생/);
   await kid.fill('#loginName', '도윤');
@@ -665,6 +671,7 @@ try {
   await kid.waitForSelector('.ox-keyhint');
   assert.equal(await kid.locator('.ox-pad, .ox-mine').count(), 0);
   await kid.click('.ox-keyhint .ox-btn');
+  await loginReady(kid);
   assert.match(await kid.textContent('#loginTitle'), /^로그인$/);            // 학생 자리는 찼으니 로그인
   assert.equal(await kid.isVisible('#loginSwitch'), true);                  // 부모님 자리 하나 남음 → 계정 만들기도 보임
   await kid.fill('#loginName', '도윤');
