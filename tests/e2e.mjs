@@ -948,66 +948,152 @@ try {
   await kid.waitForFunction(() => document.querySelector('.ox-cell[data-num="1"]').className.includes('r-O'));
   step('소수 정답: 24.75 입력 → 맞음 (소수점 키, 자릿수 제한)');
 
-  // 48. 문제 타이머: 시간이 다 되면 △ 찍고 넘어가기 / 5분만 더(한 번)
+  // 48. 문제 타이머(전체 화면): 터치로 멈춤, 두 번 터치로 시간 더 받기(한 번), 밀어서 다음 문제, 시간이 다 되면 △ 찍고 넘어가기
   importAnswers(null, { book: 'drillzero1-stats', units: { c5: { 1: { start: 1, answers: '① ② ③ ④' } } } });
-  await kid.reload();
-  await kid.waitForSelector('#loading', { state: 'hidden' });
-  await kid.click('.tab[data-view=ox]');
-  await kid.click('.ox-chip:has-text("드릴 제로 1")');
-  await kid.click('.ox-row:has-text("Ch.5")');
-  await kid.waitForSelector('.ox-keys.c');
+  const openCh5 = async () => {
+    await kid.reload();
+    await kid.waitForSelector('#loading', { state: 'hidden' });
+    await kid.click('.tab[data-view=ox]');
+    await kid.click('.ox-chip:has-text("드릴 제로 1")');
+    await kid.click('.ox-row:has-text("Ch.5")');
+    await kid.waitForSelector('.ox-keys.c');
+  };
+  await openCh5();
   const base = new Date(NOW).getTime();
   const at = (min) => kid.clock.setFixedTime(new Date(base + min * 60000));
   const timeLeft = () => kid.textContent('.ox-timer-t');
+  const timerNo = () => kid.textContent('.tm-no >> nth=0');
   const cellCls = (n) => kid.getAttribute(`.ox-cell[data-num="${n}"]`, 'class');
+  const tap = async () => { await kid.waitForTimeout(400); await kid.mouse.click(195, 420); };
+  const doubleTap = async () => { await kid.waitForTimeout(400); await kid.mouse.dblclick(195, 420); };
+  const swipe = async (dir) => {                                     // 1: 왼쪽으로 밀기(다음), -1: 오른쪽으로 밀기(앞)
+    await kid.mouse.move(195 + dir * 90, 420);
+    await kid.mouse.down();
+    await kid.mouse.move(195 - dir * 90, 425, { steps: 4 });
+    await kid.mouse.up();
+  };
   await kid.selectOption('.ox-timer-limit', '5');
   await kid.click('.ox-timer-btn.go');
+  await kid.waitForSelector('.tm');
   assert.equal(await timeLeft(), '5:00');
+  assert.equal(await kid.textContent('.tm-where >> nth=0'), '드릴 제로 1 Ch.5'); // 왼쪽 위: 로고 · 번호 · 어디 문제인지
   await shot(kid, '30-timer');
   await at(2);
   await kid.waitForFunction(() => document.querySelector('.ox-timer-t').textContent === '3:00');
-  await kid.click('.ox-cell[data-num="2"]');                         // 다른 번호: 새로 재고, 돌아오면 이어서
+  await swipe(1);                                                    // 다음 번호: 새로 재고, 돌아오면 이어서
+  assert.equal(await timerNo(), '2번');
   assert.equal(await timeLeft(), '5:00');
-  await kid.click('.ox-cell[data-num="1"]');
+  await swipe(-1);
+  assert.equal(await timerNo(), '1번');
   assert.equal(await timeLeft(), '3:00');
-  await kid.click('.ox-timer-btn:text-is("멈춤")');
+  assert.equal(await kid.locator('.tm-pill').count(), 0);            // 재는 중에는 버튼이 없다
+  await tap();
+  await kid.waitForSelector('.tm.paused .tm-pill:has-text("끄기")');
   await at(4);
-  await kid.click('.ox-timer-btn:text-is("계속")');
+  await tap();
+  assert.equal(await kid.locator('.tm-pill').count(), 0);
   assert.equal(await timeLeft(), '3:00');                                // 멈춘 동안은 안 셈
   await at(8);
-  await kid.waitForSelector('.ox-timer.over');
+  await kid.waitForSelector('.tm.over');
+  assert.equal(await timeLeft(), '0:00');                            // 넘긴 시간은 안 보여 준다
   await shot(kid, '31-timer-over');
-  await kid.click('.ox-timer-acts .ox-btn:text-is("5분만 더")');
+  await kid.click('.tm-pill:text-is("+5분")');
   assert.equal(await timeLeft(), '5:00');
-  await kid.reload();                                                // 새로고침해도 이어서
-  await kid.waitForSelector('#loading', { state: 'hidden' });
-  await kid.click('.tab[data-view=ox]');
-  await kid.click('.ox-chip:has-text("드릴 제로 1")');
-  await kid.click('.ox-row:has-text("Ch.5")');
-  await kid.waitForSelector('.ox-keys.c');
+  await openCh5();                                                   // 새로고침해도 이어서
+  assert.equal(await timerNo(), '1번');
   assert.equal(await timeLeft(), '5:00');
   await at(14);
-  await kid.waitForSelector('.ox-timer.over');
-  assert.equal(await kid.locator('.ox-timer-acts .ox-btn').count(), 1); // 더 받기는 한 번만
-  await kid.click('.ox-timer-acts .ox-btn');
+  await kid.waitForSelector('.tm.over');
+  assert.equal(await kid.locator('.tm-pill').count(), 1);            // 더 받기는 한 번만
+  await kid.click('.tm-pill:text-is("△ 넘어가기")');
   assert.match(await cellCls(1), /r-T/);
   assert.match(await cellCls(2), /sel/);
+  assert.equal(await timerNo(), '2번');
   assert.equal(await timeLeft(), '5:00');
-  await kid.click('.ox-key[aria-label="2번"]');                      // 답을 넣으면 다음 문제로 새로 잼
+  step('문제 타이머: 터치로 멈춤, 밀어서 다음·앞 문제, 번호별로 이어 재기, 시간 끝 → +5분(한 번) / △ 넘어가기, 새로고침 유지');
+
+  // 49. 두 번 터치로 시간 더 받기, 묶어서 답 넣기(정오는 안 보여 줌), 끄기
+  await doubleTap();
+  assert.equal(await timeLeft(), '10:00');
+  assert.equal(await kid.locator('.tm.paused').count(), 0);          // 첫 터치가 멈춘 건 되돌린다
+  await doubleTap();
+  assert.equal(await timeLeft(), '10:00');                           // 문제마다 한 번만
+  await swipe(1);
+  assert.equal(await timerNo(), '3번');
+  assert.match(await cellCls(2), /r-none/);                          // 답은 아직
+  await swipe(1);
+  assert.equal(await timerNo(), '4번');
+  await swipe(1);                                                    // 마지막 문제: 묶어서 답 넣기 (△로 넘긴 1번은 빠짐)
+  await kid.waitForSelector('.tm-ask');
+  assert.deepEqual(await kid.locator('.tm-chip').allTextContents(), ['2', '3', '4']);
+  await kid.waitForTimeout(400);
+  await shot(kid, '32-timer-answers');
+  await kid.click('.tm-ask .ox-key[aria-label="2번"]');
+  assert.match(await cellCls(2), /r-none/);                          // 다 넣을 때까지 채점하지 않는다
+  await kid.click('.tm-ask .ox-key[aria-label="1번"]');
+  assert.equal(await kid.locator('.tm .mk, .tm .r-X, .tm .r-O').count(), 0);
+  await kid.click('.tm-ask .ox-key[aria-label="4번"]');
+  await kid.waitForSelector('.tm', { state: 'hidden' });             // 다음 문제가 없으면 저절로 꺼짐
   assert.match(await cellCls(2), /r-O/);
+  assert.match(await cellCls(3), /r-X/);
+  assert.match(await cellCls(4), /r-O/);
   await kid.click('.ox-cell[data-num="2"]');                         // 이미 기록한 문제는 넘어가도 기록 그대로
+  await kid.click('.ox-timer-btn.go');
   await at(20);
-  await kid.click('.ox-timer-acts .ox-btn:text-is("다음 문제로")');
+  await kid.click('.tm-pill:text-is("넘어가기")');
   assert.match(await cellCls(2), /r-O/);
+  await swipe(1);                                                    // 끄기: 풀고 답을 안 넣은 문제부터 묻는다
+  await tap();
+  await kid.waitForTimeout(400);
+  await kid.click('.tm-pill:text-is("끄기")');
+  assert.match(await kid.textContent('.tm-ask-head b'), /3번 답/);
+  await kid.click('.tm-later');
+  await kid.waitForSelector('.tm', { state: 'hidden' });
+  assert.match(await cellCls(3), /r-X/);
   await kid.click('.ox-seg.dock button:has-text("표시 찍기")');
   await kid.click('.ox-cell[data-num="4"]');
-  await kid.click('.ox-brush.b-O');                                  // 마지막 문제를 기록하면 저절로 꺼짐
-  assert.equal(await kid.locator('.ox-timer-t').count(), 0);
+  await kid.click('.ox-timer-btn.go');
+  await swipe(1);
+  await kid.click('.tm-ask .ox-brush.b-S');                          // 표시 찍기에서는 답 대신 표시
+  await kid.waitForSelector('.tm', { state: 'hidden' });
+  assert.match(await cellCls(4), /r-S/);
   await kid.waitForSelector('.ox-save.ok');
   await kid.click('.ox-back');
   await kid.click('.ox-row:has-text("다시 볼 문제")');
   await kid.waitForSelector('.ox-section:has-text("Ch.5")');
-  step('문제 타이머: 시간 끝 → 5분만 더(한 번) / △ 찍고 넘어가기, 번호별로 이어 재기, 새로고침 유지');
+  step('문제 타이머: 두 번 터치로 시간 더 받기, 묶어서 답 넣기, 끄기, 표시 찍기');
+
+  // 50. STEP 1은 한 문제마다 답을 넣고, 정오는 안 보여 주고 바로 다음 문제로
+  await kid.click('.ox-back');
+  await kid.click('.ox-chip:has-text("수분감")');
+  await kid.click('.ox-seg button:has-text("대수")');
+  await kid.click('.ox-row:has-text("삼각함수")');
+  await kid.waitForSelector('.ox-step[data-step="1"]');
+  const s1 = (n) => kid.getAttribute(`.ox-step[data-step="1"] .ox-cell[data-num="${n}"]`, 'class');
+  await kid.click('.ox-step[data-step="1"] .ox-cell[data-num="3"]');
+  await kid.selectOption('.ox-timer-extra', '10');
+  await kid.click('.ox-timer-btn.go');
+  assert.equal(await kid.textContent('.tm-where >> nth=0'), '수분감 대수 삼각함수 STEP 1');
+  await doubleTap();
+  assert.equal(await timeLeft(), '15:00');                           // 더 받는 시간은 고른 만큼
+  await swipe(1);
+  await kid.waitForSelector('.tm-ask');
+  await kid.click('.tm-ask .ox-key[aria-label="2번"]');              // 정답은 ①
+  await kid.waitForSelector('.tm-ask', { state: 'detached' });
+  assert.equal(await timerNo(), '4번');
+  assert.equal(await kid.locator('.tm .mk').count(), 0);
+  assert.match(await s1(3), /r-X/);
+  await swipe(1);
+  await kid.click('.tm-ask .ox-key:text-is("8")');                  // 위에서 정답을 8로 고쳐 뒀다
+  await kid.click('.tm-ask .ox-key.ok');
+  assert.equal(await timerNo(), '5번');
+  assert.match(await s1(4), /r-[OS]/);
+  await tap();
+  await kid.waitForTimeout(400);
+  await kid.click('.tm-pill:text-is("끄기")');
+  await kid.waitForSelector('.tm', { state: 'hidden' });
+  await kid.waitForSelector('.ox-save.ok');
+  step('문제 타이머: STEP 1은 한 문제마다 답 넣기, 더 받는 시간 고르기');
 
   console.log('\nE2E 모두 통과');
 } finally {
