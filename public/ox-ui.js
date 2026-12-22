@@ -6,6 +6,11 @@ import * as X from './ox.js';
 import { morph } from './morph.js';
 
 const QUEUE_KEY = 'studycheck.oxQueue';
+const TIMER_KEY = 'studycheck.oxTimer';
+const MIN = 60000;
+const TIMER_LIMITS = [3, 5, 7, 10, 15, 20]; // 한 문제에 쓸 시간(분)
+const TIMER_EXTRA = 5;                      // '5분만 더' (문제마다 한 번만)
+const TIMER_STALE = 120 * MIN;              // 켜 둔 채 잊어버린 타이머는 저절로 끈다
 const BRUSHES = [
   { res: 'X', label: '틀림' },
   { res: 'T', label: '반만' },
@@ -351,7 +356,145 @@ export function createOx(ctx) {
     }
     const next = nextCell(b, u, s, n, { all: true });
     ui.markSel = next ? { unit: u, ...next } : sel; // 마지막 번호면 그대로
+    timerDone(nkey(b, u, s, n), next);
     change([{ t: 'mark', book: b, unit: u, step: s, num: n, round: 0, res, date: p ? p.tries[0].date : recDate(), ans: p ? p.tries[0].ans : null }]);
+  }
+
+  // ---------- 문제 타이머: 한 문제에 너무 오래 붙잡혀 있지 않게 (이 폰에만 저장) ----------
+
+  // key: 지금 재는 문제, base: 멈추기 전까지 쓴 시간, since: 다시 재기 시작한 때(null = 멈춤), ext: 더 받은 시간
+  // spent: 풀다 말고 다른 번호로 옮긴 문제에 쓴 시간 (돌아오면 이어서 잰다)
+  const timer = { on: false, limit: 10, key: null, base: 0, since: null, ext: 0, paused: false, spent: {} };
+  let timerRang = false;
+  let wakeLock = null;
+  try { Object.assign(timer, JSON.parse(localStorage.getItem(TIMER_KEY) || '{}')); } catch { /* 처음부터 */ }
+  if (!TIMER_LIMITS.includes(timer.limit)) timer.limit = 10;
+
+  const timerUsed = () => timer.base + (timer.since ? Math.max(0, Date.now() - timer.since) : 0);
+  const timerLeft = () => timer.limit * MIN + timer.ext - timerUsed();
+  const timerOver = () => timer.on && !!timer.key && timerLeft() <= 0;
+  const timerText = () => {
+    const left = timerLeft();
+    const sec = left > 0 ? Math.ceil(left / 1000) : Math.floor(-left / 1000);
+    return `${left > 0 ? '' : '+'}${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  };
+  function saveTimer() {
+    try { localStorage.setItem(TIMER_KEY, JSON.stringify(timer)); } catch { /* 저장 불가: 메모리에만 */ }
+  }
+
+  /** 재는 동안은 화면이 저절로 꺼지지 않게 (안 되는 폰은 그냥 넘어간다) */
+  async function keepAwake() {
+    const want = () => timer.on && !!timer.since && document.visibilityState === 'visible';
+    try {
+      if (want() && !wakeLock && navigator.wakeLock) {
+        const lock = await navigator.wakeLock.request('screen');
+        if (wakeLock || !want()) { lock.release(); return; }
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      } else if (!want() && wakeLock) {
+        const lock = wakeLock;
+        wakeLock = null;
+        await lock.release();
+      }
+    } catch { /* 배터리 절약 모드 등 */ }
+  }
+
+  function setTimer(patch) {
+    Object.assign(timer, patch);
+    timerRang = timerOver();
+    saveTimer();
+    keepAwake();
+  }
+  const timerOff = () => setTimer({ on: false, key: null, base: 0, since: null, ext: 0, paused: false, spent: {} });
+
+  /** 고른 문제가 바뀌었으면 그 문제로 옮겨 잰다 */
+  function timerFollow(key) {
+    if (!timer.on || key === timer.key) return;
+    const spent = { ...timer.spent };
+    if (timer.key) spent[timer.key] = { base: timerUsed(), ext: timer.ext };
+    const to = spent[key] || { base: 0, ext: 0 };
+    setTimer({ key, base: to.base, ext: to.ext, since: key && !timer.paused ? Date.now() : null, spent });
+  }
+
+  /** 기록한 문제는 쓴 시간을 비운다. 다음 문제가 없으면 끈다 */
+  function timerDone(key, next) {
+    if (!timer.on) return;
+    if (!next) { timerOff(); return; }
+    const spent = { ...timer.spent };
+    delete spent[key];
+    setTimer(timer.key === key ? { key: null, base: 0, ext: 0, since: null, spent } : { spent });
+  }
+
+  function timerTick() {
+    if (!timer.on) return;
+    if (timer.since && Date.now() - timer.since > TIMER_STALE) { timerOff(); ctx.rerender(); return; }
+    const el = document.querySelector('.ox-timer-t');
+    if (el && timer.key) el.textContent = timerText();
+    if (timerOver() && !timerRang) {
+      timerRang = true;
+      navigator.vibrate?.([200, 100, 200]);
+      ctx.rerender();
+    }
+  }
+  timerRang = timerOver();
+  setInterval(timerTick, 1000);
+  document.addEventListener('visibilitychange', () => { timerTick(); keepAwake(); });
+  keepAwake();
+
+  /** 시간이 다 된 문제 넘기기: 아직 기록이 없으면 △(풀다 말았음)로 남겨서 '다시 볼 문제'에 담는다 */
+  function timerSkip(b, u) {
+    const answering = ansMode(b, u);
+    const sel = answering ? ui.sel : markSel();
+    if (!sel) return;
+    const { step, num } = sel;
+    const p = X.problem(idx, b, u, step, num);
+    const next = nextCell(b, u, step, num, { all: !answering });
+    if (answering) { ui.sel = next; ui.buf = ''; ui.last = p ? null : { step, num, res: 'T' }; }
+    else if (next) ui.markSel = { unit: u, ...next };
+    timerDone(nkey(b, u, step, num), next);
+    if (p) { ctx.rerender(); return; }
+    const c = { t: 'mark', book: b, unit: u, step, num, round: 0, res: 'T', date: recDate() };
+    change([c]);
+    ctx.toast(`${num}번은 '다시 볼 문제'에 담았어요.`, 4000, { label: '되돌리기', fn: () => change([{ ...c, res: null }]) });
+  }
+
+  function timerBar(b, u) {
+    const sel = noteMode() ? null : ansMode(b, u) ? ui.sel : markSel();
+    if (!noteMode()) timerFollow(sel ? nkey(b, u, sel.step, sel.num) : null);
+    const over = timerOver();
+    const limit = h('select', {
+      class: 'ox-timer-limit', 'aria-label': '한 문제에 쓸 시간',
+      onchange: (e) => { setTimer({ limit: Number(e.target.value) }); ctx.rerender(); },
+    }, TIMER_LIMITS.map((m) => h('option', { value: String(m), selected: m === timer.limit }, `${m}분`)));
+    limit.value = String(timer.limit);
+    const btn = (label, onclick, cls = '') => h('button', { type: 'button', class: `ox-timer-btn ${cls}`, onclick }, label);
+    const num = timer.key ? timer.key.split('/').pop() : '';
+    const row = h('div', { class: 'ox-timer-row' },
+      h('span', { class: 'ox-timer-l' }, timer.on && num ? `${num}번` : '문제 타이머'),
+      timer.on && num ? h('b', { class: 'ox-timer-t', role: 'timer' }, timerText()) : null,
+      limit,
+      timer.on
+        ? [timer.key ? btn(timer.paused ? '계속' : '멈춤', () => {
+          setTimer(timer.paused ? { paused: false, since: Date.now() } : { paused: true, base: timerUsed(), since: null });
+          ctx.rerender();
+        }) : null,
+        btn('끄기', () => { timerOff(); ctx.rerender(); })]
+        : btn('시작', () => { setTimer({ on: true }); ctx.rerender(); }, 'go'));
+    const box = h('div', { class: `ox-timer${over ? ' over' : ''}` }, row);
+    if (over && sel) {
+      const done = X.problem(idx, b, u, sel.step, sel.num);
+      box.append(
+        h('p', { class: 'ox-timer-msg', role: 'status' }, done
+          ? '시간이 다 됐어요. 여기서 멈추고 넘어가요.'
+          : '시간이 다 됐어요. 나중에 다시 보면 돼요.'),
+        h('div', { class: 'ox-timer-acts' },
+          timer.ext ? null : h('button', { type: 'button', class: 'ox-btn gray', onclick: () => {
+            setTimer({ ext: timerUsed() - timer.limit * MIN + TIMER_EXTRA * MIN });
+            ctx.rerender();
+          } }, `${TIMER_EXTRA}분만 더`),
+          h('button', { type: 'button', class: 'ox-btn', onclick: () => timerSkip(b, u) }, done ? '다음 문제로' : '△ 찍고 넘어가기')));
+    }
+    return box;
   }
 
   // ---------- 정답 자동 채점 ----------
@@ -408,6 +551,7 @@ export function createOx(ctx) {
     ui.last = { step: sel.step, num: sel.num, res, given: g, key };
     ui.sel = nextCell(b, u, sel.step, sel.num);
     ui.buf = '';
+    timerDone(nkey(b, u, sel.step, sel.num), ui.sel);
     change([{ t: 'mark', book: b, unit: u, step: sel.step, num: sel.num, round: 0, res, date: p ? p.tries[0].date : recDate(), ans: g }]);
   }
 
@@ -622,7 +766,7 @@ export function createOx(ctx) {
       : answering
         ? '번호를 누르고 아래에서 내 답을 누르면 바로 채점돼요. 반만 맞았거나 풀다 만 문제는 "표시 찍기"에서 △로 바꿔요.'
         : '번호를 누르고 아래에서 표시를 누르면 바로 저장되고 다음 번호로 넘어가요.'));
-    const dock = h('div', { class: 'ox-dock' });
+    const dock = h('div', { class: 'ox-dock' }, timerBar(b, u));
     const modes = [...(canAnswer(b, u) ? [{ id: 'ans', label: '내 답 넣기' }] : []), { id: 'mark', label: '표시 찍기' }, { id: 'note', label: '코멘트' }];
     dock.append(seg(modes, modes.some((m) => m.id === ui.mode) ? ui.mode : 'mark', (id) => {
       // 방금 채점한 문제에 바로 코멘트를 달 수 있게
