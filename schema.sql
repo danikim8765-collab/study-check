@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS ox_books (
   units TEXT NOT NULL,           -- {"algebra":[{"id":"u1","name":"다항식"}], ...}
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  times TEXT                     -- [[5,3],[10,5]] 구분마다 문제 타이머의 처음 시간 [한 문제, 더 하기] (분). 나중에 생긴 칸이라 서버가 없으면 붙인다
+  times TEXT                     -- [[5,3,1],[10,5,5]] 구분마다 문제 타이머의 처음 설정 [한 문제(분), 더 하기(분), 몇 문제마다 답을 넣나]. 나중에 생긴 칸이라 서버가 없으면 붙인다
 );
 
 CREATE TABLE IF NOT EXISTS ox_steps (

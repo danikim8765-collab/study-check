@@ -165,7 +165,7 @@ const ADD_COLUMNS = [
   ['ox_marks', 'ans', 'TEXT'],          // 내 답
   ['checks', 'checked_by', 'TEXT'],     // 체크한 부모님 아이디
   ['requests', 'decided_by', 'TEXT'],   // 승인·거절한 부모님 아이디
-  ['ox_books', 'times', 'TEXT'],        // 구분마다 문제 타이머의 처음 시간
+  ['ox_books', 'times', 'TEXT'],        // 구분마다 문제 타이머의 처음 설정
 ];
 let oxReady = null;
 function ensureOx(env) {

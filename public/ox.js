@@ -64,16 +64,18 @@ export const bookLabel = (id) => {
 };
 export const sectionsOf = (id) => bookInfo(id)?.sections || [];
 
-// 문제 타이머에서 고를 수 있는 시간(분)과 처음 시간 [한 문제, 더 하기]
+// 문제 타이머에서 고를 수 있는 것과 처음 설정 [한 문제(분), 더 하기(분), 몇 문제마다 답을 넣나]
 export const TIMER_LIMITS = [3, 5, 7, 10, 15, 20];
 export const TIMER_EXTRAS = [3, 5, 10]; // 문제마다 한 번만 더 받는 시간
-export const DEFAULT_TIME = [10, 5];
-export const cleanTime = (t) => [
-  TIMER_LIMITS.includes(t?.[0]) ? t[0] : DEFAULT_TIME[0],
-  TIMER_EXTRAS.includes(t?.[1]) ? t[1] : DEFAULT_TIME[1],
-];
-/** 이 책 이 구분의 처음 시간 */
-export const timeOf = (id, step) => cleanTime(bookInfo(id)?.series.times?.[step - 1]);
+export const TIMER_EVERY = [1, 5];      // 한 문제마다 | 다섯 문제마다 한꺼번에
+/** 구분마다 설정을 채운다. 안 정한 건 10분·5분, 답은 단계가 나뉜 책의 첫 구분만 한 문제마다 */
+export const cleanTimes = (sections, times) => sections.map((_, i) => {
+  const t = Array.isArray(times) ? times[i] : null;
+  const pick = (list, v, or) => (list.includes(v) ? v : or);
+  return [pick(TIMER_LIMITS, t?.[0], 10), pick(TIMER_EXTRAS, t?.[1], 5), pick(TIMER_EVERY, t?.[2], i === 0 && sections.length > 1 ? 1 : 5)];
+});
+/** 이 책 이 구분의 처음 설정 */
+export const timeOf = (id, step) => cleanTimes(sectionsOf(id), bookInfo(id)?.series.times)[step - 1] || [10, 5, 5];
 
 export const stepNos = (id) => sectionsOf(id).map((_, i) => i + 1);
 export const unitOf = (book, unit) => (bookInfo(book)?.units || []).find((u) => u.id === unit) || null;
@@ -443,7 +445,7 @@ export function cleanSeries(input, { others = allSeries(), newId } = {}) {
     if (out.length > UNITS_MAX) return { error: `단원은 과목마다 ${UNITS_MAX}개까지예요.` };
     units[sub] = out;
   }
-  // 구분마다 문제 타이머의 처음 시간 (안 보내면 저장된 시간을 그대로 둔다)
-  const times = Array.isArray(input.times) ? { times: sections.map((_, i) => cleanTime(input.times[i])) } : {};
+  // 구분마다 문제 타이머의 처음 설정 (안 보내면 저장된 걸 그대로 둔다)
+  const times = Array.isArray(input.times) ? { times: cleanTimes(sections, input.times) } : {};
   return { value: { name, subjects, sections, units, ...times } };
 }

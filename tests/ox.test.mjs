@@ -243,15 +243,16 @@ test('추가한 책 검사', () => {
   assert.deepEqual(X.cleanSeries({ name: '쎈', subjects: ['algebra'], sections: ['A', 'B', ' ', ''] }, { newId }).value.sections, ['A', 'B']);
 });
 
-test('문제 타이머 처음 시간: 책·구분마다, 추가한 책은 적은 대로', () => {
-  assert.deepEqual(['sbg-algebra', 'neuron-calc1', 'synapse-stats'].map((b) => [X.timeOf(b, 1), X.timeOf(b, 2)]), Array(3).fill([[5, 3], [10, 5]]));
-  assert.deepEqual([X.timeOf('drillzero1-stats', 1), X.timeOf('drillzero2-stats', 1)], [[10, 5], [10, 5]]);
+test('문제 타이머 처음 설정: 책·구분마다 [한 문제, 더 하기, 답 몇 개씩], 추가한 책은 적은 대로', () => {
+  assert.deepEqual(['sbg-algebra', 'neuron-calc1', 'synapse-stats'].map((b) => [X.timeOf(b, 1), X.timeOf(b, 2)]), Array(3).fill([[5, 3, 1], [10, 5, 5]]));
+  assert.deepEqual([X.timeOf('drillzero1-stats', 1), X.timeOf('drillzero2-stats', 1)], [[10, 5, 5], [10, 5, 5]]);
   const book = { name: '쎈', subjects: ['algebra'], sections: ['A', 'B', 'C', ''] };
-  const { value } = X.cleanSeries({ ...book, times: [[3, 3], [99, 'x']] }, { newId: () => 'g' });
-  assert.deepEqual(value.times, [[3, 3], [10, 5], [10, 5]]); // 이상한 값·안 적은 구분은 10분·5분
+  const { value } = X.cleanSeries({ ...book, times: [[3, 3, 5], [99, 'x', 2]] }, { newId: () => 'g' });
+  assert.deepEqual(value.times, [[3, 3, 5], [10, 5, 5], [10, 5, 5]]); // 이상한 값·안 적은 구분은 처음 설정
   assert.equal('times' in X.cleanSeries(book, { newId: () => 'g' }).value, false);
-  X.setCustomSeries([{ id: 'c1', ...value }, { id: 'c2', ...value, name: '옛 책', times: undefined }]);
-  assert.deepEqual([X.timeOf('c1-algebra', 1), X.timeOf('c1-algebra', 2), X.timeOf('c2-algebra', 1)], [[3, 3], [10, 5], [10, 5]]);
+  X.setCustomSeries([{ id: 'c1', ...value }, { id: 'c2', ...value, name: '옛 책', times: undefined }, { id: 'c3', ...value, name: '한 구분', sections: ['문제'], times: undefined }]);
+  assert.deepEqual([X.timeOf('c1-algebra', 1), X.timeOf('c1-algebra', 2)], [[3, 3, 5], [10, 5, 5]]);
+  assert.deepEqual([X.timeOf('c2-algebra', 1), X.timeOf('c2-algebra', 2), X.timeOf('c3-algebra', 1)], [[10, 5, 1], [10, 5, 5], [10, 5, 5]]);
   X.setCustomSeries([]);
 });
 
