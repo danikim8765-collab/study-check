@@ -41,6 +41,7 @@ const TOKEN_KEY = 'studycheck.token'; // 로그인한 계정 (부모님 또는 �
 const ROLE_MAX = { parent: 2, student: 1 };
 // 예전에 쓰던 부모님·학생 토큰 (계정으로 바뀌면서 더 안 씀)
 try { localStorage.removeItem('studycheck.parentToken'); localStorage.removeItem('studycheck.studentToken'); } catch { /* 저장 불가 */ }
+const API_TIMEOUT = 20000;
 const POLL_MS = Number(new URLSearchParams(location.search).get('poll')) || 10000;
 
 const state = {
@@ -85,17 +86,23 @@ async function api(path, body) {
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res;
+  let data;
+  const stop = new AbortController(); // 답이 영영 안 오는 요청 하나 때문에 저장과 새로고침이 멈춰 있지 않게
+  const timeout = setTimeout(() => stop.abort(), API_TIMEOUT);
   try {
     res = await fetch(`api/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store',
+      signal: stop.signal,
     });
+    data = await res.json().catch((e) => { if (res.ok) throw e; return {}; }); // 성공인데 내용이 끊겼으면 다시 받는다
   } catch {
     throw new ApiError(0, 'network', '인터넷 연결을 확인해 주세요.');
+  } finally {
+    clearTimeout(timeout);
   }
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, data.error || 'error', data.message || '문제가 생겼어요.');
   return data;
 }
@@ -165,7 +172,9 @@ function refresh() {
       console.error(e);
       if (!state.loaded) {
         $('loading').hidden = false;
-        $('loading').textContent = '데이터를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
+        $('loading').textContent = e.status >= 500
+          ? '서버에 문제가 생겨서 데이터를 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요. 기록은 그대로 있어요.'
+          : '데이터를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
       }
     } finally {
       refreshing = null;
@@ -183,8 +192,8 @@ function reload() {
 
 function start() {
   refresh();
-  // 다른 폰에서 바뀐 내용을 10초마다 확인 (화면이 켜져 있을 때만)
-  setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, POLL_MS);
+  // 다른 폰에서 바뀐 내용을 10초마다 확인 (화면이 켜져 있을 때만. 문제 타이머가 화면을 덮고 있으면 보이는 게 없으니 쉰다: 서버 무료 한도)
+  setInterval(() => { if (document.visibilityState === 'visible' && !document.body.classList.contains('timing')) refresh(); }, POLL_MS);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
   window.addEventListener('focus', () => refresh());
   window.addEventListener('pageshow', () => refresh());
@@ -481,7 +490,7 @@ function planSummary(days) {
   const dates = Object.keys(days).sort();
   const count = dates.reduce((n, d) => n + days[d].length, 0);
   if (!dates.length) return '비어 있음';
-  return `${L.formatShort(dates[0])} ~ ${L.formatShort(dates[dates.length - 1])} · ${dates.length}일 · ${count}개 항목`;
+  return `${dates[0].slice(0, 4)}년 ${L.formatShort(dates[0])} ~ ${L.formatShort(dates[dates.length - 1])} · ${dates.length}일 · ${count}개 항목`;
 }
 
 function fullPlanDetails(days, label) {

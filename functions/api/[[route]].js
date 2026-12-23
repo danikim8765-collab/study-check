@@ -182,25 +182,38 @@ function ensureOx(env) {
 
 // ---------- 처리 ----------
 
+/**
+ * 정답이 들어 있는 구분 목록. 정답표는 천 줄이 넘어서 10초마다 다시 세면 D1 무료 한도(하루에 읽는 줄 수)를 금방 다 쓴다.
+ * 정답을 넣으면(tools/answers.mjs) 그 구분의 ox_steps.updated_at도 같이 바뀌니까, 그대로면 전에 센 것을 쓴다.
+ */
+let keyedCache = null;
+async function keyedSteps(env, steps) {
+  const mark = `${steps.length}:${steps.reduce((sum, r) => sum + r[5], 0)}`;
+  if (keyedCache?.mark !== mark) {
+    const rows = await env.DB.prepare('SELECT book, unit, step, COUNT(*) AS n, MAX(updated_at) AS v FROM ox_answers GROUP BY book, unit, step').raw();
+    keyedCache = { mark, rows };
+  }
+  return keyedCache.rows;
+}
+
 async function getState(env, request) {
   await ensureOx(env);
   const me = await whoAmI(env, request);
   const student = me?.role === 'student';
-  const [planRow, checkRows, accountRows, reqRows, oxSteps, oxMarks, oxBooks, keyed, oxModes, oxNotes] = await Promise.all([
+  const [planRow, checkRows, accountRows, reqRows, oxSteps, oxMarks, oxBooks, oxModes, oxNotes] = await Promise.all([
     env.DB.prepare('SELECT days, updated_at FROM plan WHERE id = 1').first(),
     env.DB.prepare('SELECT date, task_id, checked_at, checked_by FROM checks').all(),
     env.DB.prepare('SELECT name, role, created_at FROM accounts ORDER BY created_at').all(),
     env.DB.prepare('SELECT * FROM requests ORDER BY created_at DESC LIMIT 60').all(),
-    env.DB.prepare('SELECT book, unit, step, count, start FROM ox_steps').raw(),
+    env.DB.prepare('SELECT book, unit, step, count, start, updated_at FROM ox_steps').raw(),
     // 내 답(ans)은 학생 로그인한 폰에만 보낸다 (맞힌 문제의 내 답 = 정답이라서)
     env.DB.prepare(`SELECT book, unit, step, num, round, result, date, at${student ? ', ans' : ''} FROM ox_marks`).raw(),
     loadBooks(env),
-    // 정답이 들어 있는 구분 목록과 마지막으로 바뀐 때 (정답 자체는 아님)
-    env.DB.prepare('SELECT book, unit, step, COUNT(*) AS n, MAX(updated_at) AS v FROM ox_answers GROUP BY book, unit, step').raw(),
     env.DB.prepare('SELECT book, mode FROM ox_modes').raw(),
     // 문제별 코멘트는 로그인한 계정(학생·부모님)에게만 (주소만 아는 사람에게는 안 보이게)
     me ? env.DB.prepare('SELECT id, book, unit, step, num, text, date, at FROM ox_notes ORDER BY at').raw() : [],
   ]);
+  const keyed = await keyedSteps(env, oxSteps); // 정답이 들어 있는 구분과 마지막으로 바뀐 때 (정답 자체는 아님)
   const checks = {};
   const checkedBy = {};
   for (const r of checkRows.results) {
@@ -219,7 +232,7 @@ async function getState(env, request) {
       createdAt: r.created_at, decidedAt: r.decided_at, decidedBy: r.decided_by || null,
     })),
     ox: {
-      books: oxBooks, steps: oxSteps, marks: oxMarks, modes: oxModes, notes: oxNotes,
+      books: oxBooks, steps: oxSteps.map((r) => r.slice(0, 5)), marks: oxMarks, modes: oxModes, notes: oxNotes,
       keyed: keyed.map(([b, u, s, n]) => [b, u, s, n]),
       answersVersion: keyed.reduce((m, r) => Math.max(m, r[4] || 0), 0),
     },
@@ -411,7 +424,9 @@ async function cancelRequest(env, request, id) {
 /**
  * 수분감 기록 저장. 여러 변경을 한 번에 받는다.
  *   { t: 'step', book, unit, step, count, start }
- *   { t: 'mark', book, unit, step, num, round, res: 'O'|'S'|'T'|'X'|null(지우기), date, ans? }
+ *   { t: 'mark', book, unit, step, num, round, res: 'O'|'S'|'T'|'X'|null(지우기), date, ans?, auto?, age? }
+ *       auto: 내 답을 넣어 자동 채점한 기록 (학생 계정이면 서버가 지금 정답으로 다시 채점한다)
+ *       age: 찍은 지 몇 ms 지나서 보냈나 (끊겨 있던 폰의 옛 기록이 다른 기기에서 나중에 찍은 걸 덮지 않게)
  *   { t: 'note', id, book, unit, step, num, text, date }  문제별 코멘트 (학생 계정만), text: null이면 그 id를 지운다
  * 부모님 체크(checks)와는 다른 표에만 쓴다.
  */
@@ -477,6 +492,9 @@ async function saveBook(env, request) {
   return json({ id });
 }
 
+const LATE_MS = 60_000;           // 이만큼까지는 전송 시간 차이로 보고 나중에 온 것을 따른다
+const MAX_AGE = 30 * 86400_000;
+
 async function saveOx(env, request) {
   await denyParentOx(env, request);
   const { changes } = await readJson(request);
@@ -488,7 +506,8 @@ async function saveOx(env, request) {
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   const stmts = [];
   // 코멘트는 학생 계정만 남기고 지울 수 있다
-  if (changes.some((c) => c && c.t === 'note') && !(await isStudent(env, request))) {
+  const student = await isStudent(env, request);
+  if (!student && changes.some((c) => c && c.t === 'note')) {
     fail(403, 'student_only', '코멘트는 학생 계정으로 로그인해야 남길 수 있어요.');
   }
   // 지워진 책(폰에 남아 있던 저장 안 된 기록)의 기록이 들어와서 아무도 안 보는 행으로 남지 않게 한다. (아래 반복문에는 await가 없어서 도중에 바뀌지 않는다)
@@ -523,25 +542,35 @@ async function saveOx(env, request) {
     } else if (c.t === 'mark') {
       if (!int(c.num, 1, 9999 + MAX_COUNT) || !int(c.round, 0, 99)) fail(400, 'bad_ox', '잘못된 요청이에요.');
       if (c.ans != null && (typeof c.ans !== 'string' || !ANS_RE.test(c.ans))) fail(400, 'bad_ox', '답 형식이 잘못됐어요.');
+      const at = now - (Number.isFinite(c.age) ? Math.min(Math.max(Math.round(c.age), 0), MAX_AGE) : 0); // 실제로 찍은 때
       const key = [c.book, c.unit, c.step, c.num];
+      const same = 'book = ?1 AND unit = ?2 AND step = ?3 AND num = ?4';
       if (c.res === null) {
-        stmts.push(c.round === 0
-          ? env.DB.prepare('DELETE FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ?').bind(...key)
-          : env.DB.prepare('DELETE FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = ?').bind(...key, c.round));
+        // 처음 기록을 지우면 다시 본 기록도 같이 지운다. 그 뒤에 다른 기기에서 찍은 게 있으면 그대로 둔다
+        const which = c.round === 0 ? same : `${same} AND round = ?6`;
+        stmts.push(env.DB.prepare(`DELETE FROM ox_marks WHERE ${which} AND NOT EXISTS (SELECT 1 FROM ox_marks WHERE ${which} AND at > ?5)`)
+          .bind(...key, at + LATE_MS, ...(c.round === 0 ? [] : [c.round])));
         continue;
       }
       if (!RESULTS.includes(c.res)) fail(400, 'bad_ox', '잘못된 요청이에요.');
       if (typeof c.date !== 'string' || !DATE_RE.test(c.date)) fail(400, 'bad_ox', '날짜가 잘못됐어요.');
       if (c.date > t) fail(400, 'future', '아직 오지 않은 날로는 기록할 수 없어요.');
-      // 다시 본 결과(round 1~)는 처음 푼 기록이 있을 때만 남는다
+      // 폰이 옛 정답으로 채점했을 수 있다(끊겨 있는 동안 정답이 고쳐짐) → 지금 정답으로 다시 채점. 학생 계정만 (아니면 답을 하나씩 보내서 정답을 알아낼 수 있다)
+      const regrade = c.auto === true && student && c.round === 0 && c.ans != null;
+      const result = regrade
+        ? `COALESCE((SELECT CASE WHEN answer <> ?9 THEN 'X'
+             WHEN EXISTS (SELECT 1 FROM ox_marks WHERE ${same} AND round = 0 AND result IN ('X', 'S')) THEN 'S'
+             WHEN ?6 = 'X' THEN 'O' ELSE ?6 END FROM ox_answers WHERE ${same}), ?6)`
+        : '?6';
+      // 다시 본 결과(round 1~)는 처음 푼 기록이 있을 때만 남는다. 내 답이 안 왔으면(학생 로그인 안 한 폰) 이미 있는 내 답을 그대로 둔다
       stmts.push(env.DB.prepare(
-        `INSERT OR REPLACE INTO ox_marks (book, unit, step, num, round, result, date, at, ans)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?,
-           COALESCE(?, (SELECT ans FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = ?))
-         WHERE ? = 0 OR EXISTS (SELECT 1 FROM ox_marks WHERE book = ? AND unit = ? AND step = ? AND num = ? AND round = 0)`,
-      ).bind(...key, c.round, c.res, c.date, now,
-        c.ans == null ? null : normAnswer(c.ans), ...key, c.round, // 내 답이 안 왔으면(학생 로그인 안 한 폰) 이미 있는 내 답을 그대로 둔다
-        c.round, ...key));
+        `INSERT INTO ox_marks (book, unit, step, num, round, result, date, at, ans)
+         SELECT ?1, ?2, ?3, ?4, ?5, ${result}, ?7, ?8, COALESCE(?9, (SELECT ans FROM ox_marks WHERE ${same} AND round = ?5))
+         WHERE ?5 = 0 OR EXISTS (SELECT 1 FROM ox_marks WHERE ${same} AND round = 0)
+         ON CONFLICT(book, unit, step, num, round) DO UPDATE SET result = excluded.result, date = excluded.date,
+           at = MAX(excluded.at, ox_marks.at), ans = excluded.ans
+         WHERE excluded.at >= ox_marks.at - ${LATE_MS}`,
+      ).bind(...key, c.round, c.res, c.date, at, c.ans == null ? null : normAnswer(c.ans)));
     } else if (c.t === 'note') {
       const text = typeof c.text === 'string' ? cleanNote(c.text) : '';
       if (typeof c.id !== 'string' || !NOTE_ID_RE.test(c.id) || !int(c.num, 1, 9999 + MAX_COUNT)) fail(400, 'bad_ox', '잘못된 요청이에요.');

@@ -146,10 +146,11 @@ export function matchUnit(book, ...texts) {
   return named.length ? named[0].u.id : null;
 }
 
-/** 할 일 글에 적힌 단원 번호로 단원 찾기 (없으면 null). 영문 'ch'는 낱말 앞에서만 ('lunch 2'의 ch는 아님) */
+/** 할 일 글에 적힌 단원 번호로 단원 찾기 (없으면 null). 영문 'ch'는 낱말 앞에서만 ('lunch 2'의 ch는 아님). '2장 풀기'·'2장씩'의 장은 종이 장수다 */
 function unitByNumber(units, raw) {
-  const m = raw.match(/(?:(?<![a-z])(?:chapter|ch)|챕터|주제)\s*\.?\s*(\d{1,2})(?!\d)/i)
-    || raw.match(/(?<!\d)(\d{1,2})\s*(?:[~\-–]\s*\d{1,2}\s*)?(?:단원|챕터|장)/);
+  // 뒤돌아보기((?<!…))는 쓰지 않는다: iOS 16.3 이하에서는 문법 오류라 앱 전체가 안 열린다
+  const m = raw.match(/(?:(?:^|[^a-z])(?:chapter|ch)|챕터|주제)\s*\.?\s*(\d{1,2})(?!\d)/i)
+    || raw.match(/(?:^|\D)(\d{1,2})\s*(?:[~\-–]\s*\d{1,2}\s*)?(?:단원|챕터|장(?!\s*(?:씩|분량|정도|풀)))/);
   if (!m) return null;
   const n = Number(m[1]);
   // 이름 앞에 번호가 붙은 단원(주제0 순열과 조합, Ch.3 …)이면 그 번호로 찾는다 (주제0부터 시작하는 책이 있어서)
@@ -327,11 +328,22 @@ function order(p) {
   ];
 }
 
+/**
+ * 가장 최근 결과. 보통은 마지막 회차인데, 다시 본 뒤에 단원 화면에서 답을 다시 넣었으면(처음 기록이 더 나중에 바뀌었으면) 그쪽이다.
+ * 다만 이미 ○로 끝난 문제를 또 맞힌 것(★)은 ○ 그대로 본다.
+ */
+export function lastTry(p) {
+  const last = p.tries[p.tries.length - 1];
+  const first = p.tries[0];
+  if (first === last || !(first.at > last.at)) return last;
+  return last.res === 'O' && first.res === 'S' ? last : first;
+}
+
 /** 다시 볼 문제: 가장 최근 결과가 ○가 아닌(✕·△·★) 문제. 오래전에 틀린 문제가 위로 온다 */
 export function reviewItems(idx, filter = null) {
   const out = [];
   for (const p of liveProblems(idx, filter)) {
-    const last = p.tries[p.tries.length - 1];
+    const last = lastTry(p);
     if (last.res === 'O') continue;
     out.push({ ...p, last });
   }
@@ -355,7 +367,7 @@ export function reviewedStats(idx, filter = null) {
   for (const p of liveProblems(idx, filter)) {
     if (p.tries.length > 1) {
       reviewed++;
-      if (p.tries[p.tries.length - 1].res === 'O') fixed++;
+      if (lastTry(p).res === 'O') fixed++;
     }
   }
   return { reviewed, fixed };

@@ -22,7 +22,7 @@
 //   node tools/answers.mjs --apply local --persist-to DIR answers/x.json 로컬 DB에 넣기 (테스트)
 //
 // 넣을 때 하는 일: 그 구분의 정답을 새로 바꾸고, 문제 수·시작 번호를 정답에 맞추고,
-// 이미 내 답을 넣어 자동 채점한 기록(○/✕)은 새 정답으로 다시 채점한다 (△는 그대로).
+// 이미 내 답을 넣어 자동 채점한 기록(○/✕)은 새 정답으로 다시 채점한다 (△와, 채점 뒤에 손으로 바꾼 표시는 그대로).
 
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -56,18 +56,27 @@ export function toSql(file, now = Date.now()) {
       const step = Number(stepStr);
       if (!Number.isInteger(step) || step < 1 || step > MAX_SECTIONS) throw new Error(`${unit}: 구분 번호가 잘못됐어요: ${stepStr}`);
       const start = def.start ?? 1;
+      // 빈칸을 그냥 버리거나 '1,234'를 둘로 나누면 그 뒤 번호가 모두 밀려서 틀리게 채점된다 → 멈추고 알려 준다
+      if (Array.isArray(def.answers) && def.answers.some((x) => !String(x ?? '').trim())) throw new Error(`${unit} 구분 ${step}: 정답에 빈칸이 있어요. 정답이 없는 번호는 '-'로 적어 주세요`);
+      if (!Array.isArray(def.answers) && /\d,\d{3}(?!\d)/.test(String(def.answers || ''))) throw new Error(`${unit} 구분 ${step}: '1,234'처럼 쉼표가 붙은 숫자가 있어요. 천 단위 쉼표는 빼고, 정답 사이는 띄어쓰기로 나눠 주세요`);
       const list = (Array.isArray(def.answers) ? def.answers : String(def.answers || '').split(/[\s,]+/)).filter((x) => String(x).trim());
       if (!list.length || list.length > MAX_COUNT) throw new Error(`${unit} 구분 ${step}: 정답 수가 잘못됐어요 (${list.length})`);
       const parsed = list.map(parseAnswer);
       if (!parsed.some(Boolean)) throw new Error(`${unit} 구분 ${step}: 정답이 하나도 없어요`);
       const where = `book = ${q(book)} AND unit = ${q(unit)} AND step = ${step}`;
+      // 자동 채점한 기록만 다시 채점 (★는 맞으면 ★ 그대로, △는 손대지 않음).
+      // 옛 정답으로 채점한 결과와 지금 표시가 다르면 손으로 바꾼 것이라 그대로 둔다 → 옛 정답을 지우기 전에 해야 한다
+      parsed.forEach((a, i) => {
+        if (!a) return;
+        const num = start + i;
+        out.push(`UPDATE ox_marks SET result = CASE WHEN ans = ${q(a.answer)} THEN (CASE WHEN result = 'S' THEN 'S' ELSE 'O' END) ELSE 'X' END WHERE ${where} AND num = ${num} AND round = 0 AND ans IS NOT NULL AND result IN ('O', 'S', 'X')`
+          + ` AND NOT EXISTS (SELECT 1 FROM ox_answers k WHERE k.book = ${q(book)} AND k.unit = ${q(unit)} AND k.step = ${step} AND k.num = ${num} AND (k.answer = ox_marks.ans) <> (ox_marks.result <> 'X'));`);
+      });
       out.push(`DELETE FROM ox_answers WHERE ${where};`);
       parsed.forEach((a, i) => {
         if (!a) return; // 정답 없는 번호: 번호 자리만 둔다
         const num = start + i;
         out.push(`INSERT INTO ox_answers (book, unit, step, num, kind, answer, updated_at) VALUES (${q(book)}, ${q(unit)}, ${step}, ${num}, ${q(a.kind)}, ${q(a.answer)}, ${now});`);
-        // 자동 채점한 기록만 다시 채점 (★는 맞으면 ★ 그대로, △는 손대지 않음)
-        out.push(`UPDATE ox_marks SET result = CASE WHEN ans = ${q(a.answer)} THEN (CASE WHEN result = 'S' THEN 'S' ELSE 'O' END) ELSE 'X' END WHERE ${where} AND num = ${num} AND round = 0 AND ans IS NOT NULL AND result IN ('O', 'S', 'X');`);
       });
       out.push(`INSERT INTO ox_steps (book, unit, step, count, start, updated_at) VALUES (${q(book)}, ${q(unit)}, ${step}, ${parsed.length}, ${start}, ${now}) ON CONFLICT(book, unit, step) DO UPDATE SET count = excluded.count, start = excluded.start, updated_at = excluded.updated_at;`);
       total += parsed.filter(Boolean).length;

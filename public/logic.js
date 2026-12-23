@@ -101,6 +101,7 @@ export function summarize(planDays = {}, checks = {}, today = todayKST()) {
 const norm = (v) => String(v ?? '').replace(/\s+/g, '').trim();
 const DATE_HEADERS = ['날짜', '일자', '날자', 'date'];
 const TASK_HEADERS = ['할일', '할것', '내용', '공부내용', '과제', '진도', '할일내용', 'task'];
+const FAR_DAYS = 180; // 오늘과 이보다 멀면 연도를 잘못 적은 것으로 본다
 const SUBJ_HEADERS = ['과목', '분류', '구분', 'subject'];
 
 /** 날짜와 가장 가까운 연도를 고른다 (연도 없이 '1/4'만 쓴 경우) */
@@ -203,6 +204,12 @@ export function parsePlanRows(rows, { today = todayKST() } = {}) {
   const dates = Object.keys(days).sort();
   if (dates.length === 0 && errors.length === 0) {
     errors.push('할 일이 하나도 없어요. 제목 줄 아래에 날짜와 할 일을 적어 주세요.');
+  }
+  // 올해 엑셀에 '1/4'라고만 치면 엑셀이 '올해' 연도를 붙여서, 내년 1월 계획이 지난 1월로 들어온다 → 반년 넘게 떨어진 날짜는 막고 알려 준다
+  const far = dates.filter((d) => Math.abs(dayDiff(today, d)) > FAR_DAYS);
+  if (far.length) {
+    const show = (d) => `${d.slice(0, 4)}년 ${formatDate(d, { weekday: false })}`;
+    errors.push(`연도가 잘못된 것 같아요: ${far.slice(0, 3).map(show).join(', ')}${far.length > 3 ? ` 외 ${far.length - 3}일` : ''}. 엑셀에 '1/4'처럼 적으면 올해 연도가 붙어요. 2027-01-04처럼 연도까지 적어 주세요.`);
   }
   // 겨울방학 기간(1/4~2/28) 밖의 날짜는 경고만
   const outside = dates.filter((d) => {

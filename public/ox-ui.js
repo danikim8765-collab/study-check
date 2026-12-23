@@ -18,6 +18,7 @@ const BRUSHES = [
   { res: 'O', label: '맞음' },
   { res: '', label: '지우기' },
 ];
+const newQ = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const SECTION_PRESETS = [
   { label: 'STEP 1·2', value: ['STEP 1', 'STEP 2'] },
   { label: 'A·B·C', value: ['A', 'B', 'C'] },
@@ -33,6 +34,7 @@ export function createOx(ctx) {
   let raw = { books: [], steps: [], marks: [], keyed: [], modes: [] };
   let answers = null;          // 책 정답 (학생 로그인했을 때만) Map
   let keyed = new Map();       // 정답이 들어 있는 구분 'book/unit/step' → 정답 수
+  const sentIds = new Set();   // 이 탭에서 저장을 끝낸 변경
   let queue = loadQueue();
   let idx = X.buildIndex(X.applyChanges(raw, queue));
   let saving = false;
@@ -45,7 +47,7 @@ export function createOx(ctx) {
     subjects: {},            // 책마다 마지막으로 본 과목
     filter: '',              // 다시 보기·날짜별: '' = 전체, 아니면 책(시리즈) id
     unit: null,
-    date: null,              // 기록하는 날 (null = 오늘)
+    date: null,              // 기록하는 날 (null = 오늘. 오늘을 골랐어도 null로 둔다: 자정이 지나면 새 날짜로 기록되게)
     from: null,              // 할 일 화면에서 왔으면 그 날짜
     markSel: null,           // 표시 찍기: 고른 문제 { unit, step, num }
     fillTo: {},
@@ -79,12 +81,22 @@ export function createOx(ctx) {
 
   // ---------- 저장 ----------
 
+  // q: 변경마다 붙이는 이름표. 같은 기기에서 탭을 둘 열어도 서로의 저장 안 된 기록을 덮어쓰지 않게 한다
+  function readQueue() {
+    try { const list = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); return Array.isArray(list) ? list.filter((c) => c && c.t) : []; } catch { return []; }
+  }
   function loadQueue() {
-    try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; }
+    const list = readQueue().map((c) => (c.q ? c : { ...c, q: newQ() })); // 예전 버전이 남긴 기록에는 이름표가 없다
+    if (list.length) try { localStorage.setItem(QUEUE_KEY, JSON.stringify(list)); } catch { /* 저장 불가 */ }
+    return list;
   }
   function saveQueue() {
-    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(queue)); } catch { /* 저장 불가: 메모리에만 */ }
+    const own = new Set(queue.map((c) => c.q));
+    const others = readQueue().filter((c) => !own.has(c.q) && !sentIds.has(c.q)); // 다른 탭의 기록
+    try { localStorage.setItem(QUEUE_KEY, JSON.stringify([...others, ...queue])); } catch { /* 저장 불가: 메모리에만 */ }
   }
+  /** 지금 보낼 수 있는 변경. 부모님 계정이면 없고, 코멘트는 학생 계정일 때만 (그동안 버리지 않고 남겨 둔다) */
+  const sendable = () => (ctx.isParent() ? [] : queue.filter((c) => c.t !== 'note' || ctx.isStudent()));
   function rebuild() { idx = X.buildIndex(X.applyChanges(raw, queue)); }
 
   function setRaw(ox) {
@@ -94,12 +106,13 @@ export function createOx(ctx) {
     if (!X.seriesById(ui.series)) ui.series = X.allSeries()[0].id; // 지워진 책
     if (ui.filter && !X.seriesById(ui.filter)) ui.filter = '';
     rebuild();
+    if (sendable().length && !saving) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 600); } // 로그인이 바뀌어서 이제 보낼 수 있게 된 것
   }
 
   function change(list) {
     if (!list.length) return;
     const at = Date.now();
-    for (const c of list) queue.push({ ...c, at });
+    for (const c of list) queue.push({ ...c, at, q: newQ() });
     saveQueue();
     rebuild();
     saveError = '';
@@ -110,12 +123,19 @@ export function createOx(ctx) {
 
   async function flush() {
     clearTimeout(flushTimer);
-    if (saving || !queue.length) return;
+    if (saving) return;
+    const batch = sendable().slice(0, 600);
+    if (!batch.length) return;
     saving = true;
     ctx.bump();
-    const batch = queue.slice(0, 600);
-    const payload = (list) => ({ changes: list.map(({ at, ...c }) => c) });
-    const transient = (e) => e.status === 0 || e.status >= 500;
+    const payload = (list) => ({ changes: list.map(({ at, q, ...c }) => ({ ...c, age: Math.max(0, Date.now() - (at || Date.now())) })) });
+    const wrongAccount = (e) => e.code === 'parent_ox' || e.code === 'student_only'; // 지금 로그인한 계정으로는 못 보낼 뿐, 틀린 기록이 아니다
+    const transient = (e) => e.status === 0 || e.status >= 500 || wrongAccount(e);
+    const errorText = (e) => (wrongAccount(e) ? '' : '저장하지 못했어요. 인터넷이 연결되면 다시 저장할게요.');
+    const drop = (list) => { // 보낸 것(저장됨 + 거절돼서 버린 것)만 뺀다
+      for (const c of list) sentIds.add(c.q);
+      queue = queue.filter((c) => !list.includes(c));
+    };
     let retry = false;
     // 저장에 성공한 변경은 큐에서 빼기 전에 원본(raw)에 먼저 합친다. 안 그러면 다음 새로고침까지 방금 찍은 표시가 잠깐 사라지고,
     // 그 사이에 같은 칸을 또 찍으면 '새 기록'이 되어 푼 날·내 답이 덮어써진다
@@ -123,16 +143,16 @@ export function createOx(ctx) {
     try {
       await ctx.api('ox', payload(batch));
       saved(batch);
-      queue.splice(0, batch.length);
+      drop(batch);
       saveError = '';
     } catch (e) {
       console.error(e);
       if (transient(e)) {
-        saveError = '저장하지 못했어요. 인터넷이 연결되면 다시 저장할게요.';
+        saveError = errorText(e);
         retry = true;
       } else if (batch.length === 1) {
         // 서버가 거절한 기록은 버린다 (계속 막혀 있지 않게)
-        queue.splice(0, 1);
+        drop(batch);
         ctx.toast(e.message || '기록을 저장하지 못했어요.');
       } else {
         // 서버는 묶음 전체를 한 번에 검사해서 한 건만 틀려도 전부 거절한다 → 한 건씩 보내서 거절된 것만 버린다
@@ -145,7 +165,7 @@ export function createOx(ctx) {
             saved([c]);
           } catch (e2) {
             if (transient(e2)) {
-              saveError = '저장하지 못했어요. 인터넷이 연결되면 다시 저장할게요.';
+              saveError = errorText(e2);
               retry = true;
               break;
             }
@@ -154,7 +174,7 @@ export function createOx(ctx) {
           }
           done++;
         }
-        queue.splice(0, done); // 보낸 것(저장됨 + 거절돼서 버린 것)만 뺀다. 못 보낸 나머지는 남겨서 다시 보낸다
+        drop(batch.slice(0, done)); // 못 보낸 나머지는 남겨서 다시 보낸다
         if (!retry) saveError = '';
         if (dropped) ctx.toast(`${dropped}건은 저장되지 않았어요. ${msg || ''}`.trim(), 3500);
       }
@@ -165,7 +185,7 @@ export function createOx(ctx) {
     rebuild();
     ctx.rerender();
     await ctx.refresh();
-    if (queue.length) flushTimer = setTimeout(flush, retry ? 5000 : 0);
+    if (sendable().length) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, retry ? 5000 : 0); }
   }
 
   window.addEventListener('online', () => flush());
@@ -203,6 +223,7 @@ export function createOx(ctx) {
   function saveBadge() {
     if (readOnly()) return h('span', { class: 'ox-save' });
     if (saveError) return h('button', { class: 'ox-save err', type: 'button', onclick: flush }, '저장 안 됨 · 다시');
+    if (queue.length && !saving && !sendable().length) return h('span', { class: 'ox-save' }, '학생 로그인하면 저장'); // 코멘트만 남음
     if (queue.length || saving) return h('span', { class: 'ox-save' }, '저장 중…');
     return h('span', { class: 'ox-save ok' }, '저장됨');
   }
@@ -382,11 +403,13 @@ export function createOx(ctx) {
   // limit·extra: 지금 재는 문제의 시간과 한 번 더 받을 때의 시간(분)
   // times: 학생이 바꾼 시간 { '책/구분': { limit, extra, every } }. 안 바꿨으면 책에 정해 둔 걸 쓴다. every: 몇 문제마다 답을 넣나
   // batch: 풀었지만 아직 답을 안 넣은 문제 [{ step, num }]
-  // ask: 답을 넣는 중 { items, i, given: { 'step/num': 답 }, buf, next, off, back } (이때는 시간이 안 간다)
-  const timer = { on: false, limit: 10, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, extra: 5, times: {}, batch: [], ask: null };
+  // mode: 시작할 때의 입력 방식 ('ans' 내 답 | 'mark' 표시). 새로고침해도 같은 방식으로 이어 간다
+  // ask: 답을 넣는 중 { at: '책/단원/', items, i, given: { 'step/num': 답 }, buf, next, off, back } (이때는 시간이 안 간다)
+  const timer = { on: false, limit: 10, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, extra: 5, times: {}, batch: [], ask: null, mode: null };
   let timerRang = false;
   let slideDir = 1;       // 화면을 넘기는 쪽 (1 다음, -1 앞)
   let timerFresh = false; // 처음 푸는 문제로 막 넘어왔나 (첨벙)
+  let timerQuiet = false; // 답을 막 넣고 넘어왔나 (첨벙 없이 숫자를 바로 보여 준다: 답마다 숫자가 사라지면 깜빡여 보인다)
   let wakeLock = null;
   try { Object.assign(timer, JSON.parse(localStorage.getItem(TIMER_KEY) || '{}')); } catch { /* 처음부터 */ }
   if (!X.TIMER_LIMITS.includes(timer.limit)) timer.limit = 10;
@@ -428,7 +451,9 @@ export function createOx(ctx) {
     saveTimer();
     keepAwake();
   }
-  const timerOff = () => setTimer({ on: false, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, batch: [], ask: null });
+  const timerOff = () => setTimer({ on: false, key: null, base: 0, since: null, ext: 0, paused: false, spent: {}, batch: [], ask: null, mode: null });
+  /** 타이머가 재고 있는(또는 답을 기다리는) 단원의 앞부분 */
+  const timerAt = () => timer.key || timer.ask?.at || '';
 
   /** 이 책 이 구분에서 한 문제에 쓸 시간과 답 넣는 기준 */
   function timeFor(b, step) {
@@ -463,7 +488,7 @@ export function createOx(ctx) {
       ctx.rerender();
     }
   }
-  const timerView = createTimerView(h, { tap: timerPause, double: timerDouble, swipe: timerSwipe, peek: timerPeek });
+  const timerView = createTimerView(h, { tap: timerTap, double: timerDouble, swipe: timerSwipe, peek: timerPeek });
   timerRang = timerOver();
   setInterval(timerTick, 1000);
   document.addEventListener('visibilitychange', () => { timerTick(); keepAwake(); });
@@ -496,7 +521,7 @@ export function createOx(ctx) {
     const c = timerCell(b, u);
     if (!c) { ctx.toast('문제 수를 먼저 적어 주세요.'); return; }
     if (!timerSel(b, u)) setTimerSel(b, u, c);
-    setTimer({ on: true });
+    setTimer({ on: true, mode: ui.mode });
     ctx.rerender();
   }
 
@@ -506,8 +531,13 @@ export function createOx(ctx) {
     setTimer(timer.paused ? { paused: false, since: Date.now() } : { paused: true, base: timerUsed(), since: null });
     ctx.rerender();
   }
+  let tapSkipped = false;
+  function timerTap() {
+    tapSkipped = performance.now() - lastPut.at < BOUNCE; // 답 버튼을 두 번 누른 것의 두 번째
+    if (!tapSkipped) timerPause();
+  }
   function timerDouble() {
-    timerPause();
+    if (!tapSkipped) timerPause();
     timerExtend();
   }
   function timerExtend() {
@@ -569,11 +599,13 @@ export function createOx(ctx) {
   const askItems = (cells) => cells.map(({ step, num }) => ({ step, num })).sort((p, q) => p.step - q.step || p.num - q.num);
   /** 답 넣는 화면으로 넘어간다. off: 넣고 나면 타이머를 끈다, back: 오른쪽으로 밀면 풀던 문제로 돌아간다 */
   function timerAsk(cells, next, { off = false, back = false } = {}) {
-    setTimer({ base: timerUsed(), since: null, ask: { items: askItems(cells), i: 0, given: {}, buf: '', next, off, back } });
+    setTimer({ base: timerUsed(), since: null, ask: { at: `${curBook()}/${ui.unit}/`, items: askItems(cells), i: 0, given: {}, buf: '', next, off, back } });
     ctx.rerender();
   }
   const setAsk = (patch) => { setTimer({ ask: { ...timer.ask, ...patch } }); ctx.rerender(); };
-  const askKind = (b, u, c) => (ansMode(b, u) && X.answerOf(answers, b, u, c.step, c.num)?.kind) || 'mark';
+  /** 새로고침한 직후라 정답을 아직 못 받았나. 이때 표시(○✕)를 받으면 나중에 답으로 잘못 채점된다 */
+  const answersPending = (b, u, s) => !answers && !readOnly() && ctx.isStudent() && ui.mode === 'ans' && X.bookMode(idx, b) === 'auto' && isKeyed(b, u, s);
+  const askKind = (b, u, c) => (answersPending(b, u, c.step) ? 'wait' : (ansMode(b, u) && X.answerOf(answers, b, u, c.step, c.num)?.kind) || 'mark');
 
   /** 답(또는 표시) 하나를 받는다. 다 채우면 바로 기록하고 다음 문제로 (맞았는지는 타이머를 끈 뒤에 본다) */
   function askPut(v) {
@@ -602,14 +634,17 @@ export function createOx(ctx) {
       if (v == null) continue;
       const p = X.problem(idx, b, u, c.step, c.num);
       const byAnswer = askKind(b, u, c) !== 'mark';
+      if (byAnswer ? !X.ANS_RE.test(v) : !X.RESULTS.includes(v)) continue; // 답 칸에 표시가(또는 거꾸로) 들어 있으면 채점하지 않고 빈칸으로 둔다
       delete spent[nkey(b, u, c.step, c.num)];
       list.push({
         t: 'mark', book: b, unit: u, step: c.step, num: c.num, round: 0,
         res: byAnswer ? X.grade(X.answerOf(answers, b, u, c.step, c.num), v, p ? p.tries[0].res : null) : v,
         date: p ? p.tries[0].date : recDate(),
         ans: byAnswer ? v : p ? p.tries[0].ans : null,
+        ...(byAnswer ? { auto: true } : {}),
       });
     }
+    timerQuiet = true;
     timerLeave(b, u, off ? null : next, { spent, batch: [] });
     if (list.length) change(list); else ctx.rerender();
   }
@@ -681,10 +716,11 @@ export function createOx(ctx) {
     const kind = askKind(b, u, cur);
     const many = a.items.length > 1;
     const filled = Object.keys(a.given).length;
-    const pad = kind === 'c' ? choiceKeys(askPress)
-      : kind === 'n' ? numberKeys(a.buf, askPress)
+    const press = (k, e) => padPress(e, askCell, () => askPress(k));
+    const pad = kind === 'wait' ? h('p', { class: 'ox-pad-none' }, '정답을 불러오고 있어요…') : kind === 'c' ? choiceKeys(press)
+      : kind === 'n' ? numberKeys(a.buf, press)
         : h('div', { class: 'ox-brushbar four', role: 'group', 'aria-label': '찍을 표시' }, BRUSHES.filter((x) => x.res).map((x) => h('button', {
-          type: 'button', class: `ox-brush b-${x.res}`, onclick: () => askPut(x.res),
+          type: 'button', class: `ox-brush b-${x.res}`, onclick: (e) => { askPut(x.res); putAt(e); }, // 표시는 같은 걸 빠르게 이어 누르기도 해서 막지 않는다
         }, h('span', { class: 'ox-brush-mk' }, X.MARK[x.res]), h('span', null, x.label))));
     return h('div', { class: 'tm-ask' },
       h('div', { class: 'tm-ask-main' },
@@ -696,7 +732,7 @@ export function createOx(ctx) {
           : null,
         h('b', { class: 'tm-ask-no' }, `${cur.num}번`)),
       h('div', { class: 'tm-ask-pad' }, pad,
-        h('button', { type: 'button', class: 'tm-later', onclick: askDone }, filled ? '여기까지' : '나중에')));
+        h('button', { type: 'button', class: 'tm-later', disabled: kind === 'wait' && filled > 0, onclick: askDone }, filled ? '여기까지' : '나중에')));
   }
 
   /** 지금 푸는 곳을 짧게: '수분감 대수 주제6 STEP 1', '드릴 제로 1 Ch.5' */
@@ -717,15 +753,15 @@ export function createOx(ctx) {
     const here = timer.on && ui.screen === 'unit' && !readOnly() && !document.getElementById('view-ox')?.hidden && !!X.unitOf(b, u);
     if (!here) { timerView.hide(); return; }
     const at = `${b}/${u}/`;
-    if (timer.key && !timer.key.startsWith(at)) setTimer({ batch: [], ask: null }); // 새로고침하고 다른 단원을 열었을 때
+    if ((timer.key || timer.ask) && !timerAt().startsWith(at)) setTimer({ batch: [], ask: null, mode: ui.mode }); // 새로고침하고 다른 단원을 열었을 때: 그 단원의 답을 여기에 받지 않는다
     const sel = timerSel(b, u);
     if (!timer.ask && !sel) { timerOff(); timerView.hide(); return; }
     if (!timer.ask) timerFollow(b, u, sel);
     const a = timer.ask;
     const over = timerOver();
     const recorded = !a && !!X.problem(idx, b, u, sel.step, sel.num);
-    const splash = timerFresh && !over && !a;
-    timerFresh = false;
+    const splash = timerFresh && !timerQuiet && !over && !a;
+    timerFresh = timerQuiet = false;
     const pill = (label, onclick, cls = '') => h('button', { type: 'button', class: `tm-pill ${cls}`, onclick }, label);
     const limit = h('select', {
       class: 'tm-limit', 'aria-label': '시간 변경', onchange: (e) => { setTime(b, sel.step, { limit: Number(e.target.value) }); ctx.rerender(); },
@@ -767,6 +803,7 @@ export function createOx(ctx) {
   function selectCell(s, n) {
     ui.sel = { step: s, num: n };
     ui.buf = '';
+    lastPut.at = -1e9;
     ctx.rerender();
   }
 
@@ -816,7 +853,7 @@ export function createOx(ctx) {
     ui.last = { step: sel.step, num: sel.num, res, given: g, key };
     ui.sel = nextCell(b, u, sel.step, sel.num);
     ui.buf = '';
-    change([{ t: 'mark', book: b, unit: u, step: sel.step, num: sel.num, round: 0, res, date: p ? p.tries[0].date : recDate(), ans: g }]);
+    change([{ t: 'mark', book: b, unit: u, step: sel.step, num: sel.num, round: 0, res, date: p ? p.tries[0].date : recDate(), ans: g, auto: true }]);
   }
 
   function keyPress(b, u, k) {
@@ -829,6 +866,24 @@ export function createOx(ctx) {
     ctx.rerender();
   }
 
+  // 손가락이 두 번 닿은 것: 첫 번째에 이미 다음 문제로 넘어갔으니, 두 번째가 그 문제의 답으로 들어가지 않게 한다.
+  // 같은 자리를 바로 다시 누른 것만 막는다 (다른 버튼을 빨리 누른 것까지 막으면 숫자가 빠져서 틀리게 채점된다)
+  const BOUNCE = 250;
+  let lastPut = { x: 0, y: 0, at: -1e9 };
+  /** e: 누른 이벤트, where(): 지금 답을 넣는 칸, run(): 누른 대로 하기 */
+  function padPress(e, where, run) {
+    if (bounced(e)) return;
+    lastPut.at = -1e9; // 사이에 다른 걸 눌렀으면 두 번 누른 게 아니다
+    const before = where();
+    run();
+    if (where() !== before) putAt(e);
+  }
+  // 키보드로 누른 버튼(detail 0)은 자리가 없어서 보지 않는다
+  const bounced = (e) => e.detail > 0 && performance.now() - lastPut.at < BOUNCE && Math.hypot(e.clientX - lastPut.x, e.clientY - lastPut.y) < 24;
+  function putAt(e) { if (e.detail > 0) lastPut = { x: e.clientX, y: e.clientY, at: performance.now() }; }
+  const askCell = () => timer.ask && cellKey(timer.ask.items[timer.ask.i]);
+  const selCell = () => ui.sel && cellKey(ui.sel);
+
   /** 단답형에 한 글자 넣거나 지우기 */
   function typeKey(buf, k) {
     if (k === 'del') return buf.slice(0, -1);
@@ -836,15 +891,15 @@ export function createOx(ctx) {
     return /^[0-9]$/.test(k) && /^[0-9]{0,4}(\.[0-9]{0,2})?$/.test(buf + k) ? buf + k : buf; // 정수 4자리, 소수 2자리까지
   }
   const choiceKeys = (press) => h('div', { class: 'ox-keys c' }, [1, 2, 3, 4, 5].map((i) => h('button', {
-    type: 'button', class: 'ox-key', 'aria-label': `${i}번`, onclick: () => press(String(i)),
+    type: 'button', class: 'ox-key', 'aria-label': `${i}번`, onclick: (e) => press(String(i), e),
   }, X.CIRCLED[i])));
   const numberKeys = (buf, press) => [
     h('div', { class: 'ox-pad-buf' }, buf || h('span', { class: 'ph' }, '답을 눌러요')),
     h('div', { class: 'ox-keys n' },
-      ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => h('button', { type: 'button', class: 'ox-key', onclick: () => press(d) }, d)),
-      h('button', { type: 'button', class: 'ox-key', 'aria-label': '소수점', onclick: () => press('.') }, '.'),
-      h('button', { type: 'button', class: 'ox-key del', 'aria-label': '지우기', onclick: () => press('del') }, '⌫'),
-      h('button', { type: 'button', class: 'ox-key ok', disabled: !X.ANS_RE.test(buf), onclick: () => press('ok') }, '확인')),
+      ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => h('button', { type: 'button', class: 'ox-key', onclick: (e) => press(d, e) }, d)),
+      h('button', { type: 'button', class: 'ox-key', 'aria-label': '소수점', onclick: (e) => press('.', e) }, '.'),
+      h('button', { type: 'button', class: 'ox-key del', 'aria-label': '지우기', onclick: (e) => press('del', e) }, '⌫'),
+      h('button', { type: 'button', class: 'ox-key ok', disabled: !X.ANS_RE.test(buf), onclick: (e) => press('ok', e) }, '확인')),
   ];
 
   // 컴퓨터 키보드로도 넣을 수 있게
@@ -852,16 +907,17 @@ export function createOx(ctx) {
     if (timerView.visible) { // 타이머가 화면을 덮고 있으면 타이머가 받는다
       if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('select')) return;
       const k = e.key === 'Enter' ? 'ok' : e.key === 'Backspace' ? 'del' : e.key;
+      if (e.repeat && k !== 'del') { if (/^([0-9.]|ok)$/.test(k)) e.preventDefault(); return; } // 누르고 있으면 다음 문제까지 넘어가지 않게
       if (timer.ask) { if (/^([0-9.]|ok|del)$/.test(k) && !(k === 'ok' && e.target.closest?.('button'))) { e.preventDefault(); askPress(k); } }
       else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') timerSwipe(e.key === 'ArrowRight' ? 1 : -1);
       return;
     }
-    if (ui.screen !== 'unit' || !ui.sel || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea')) return;
+    if (ui.screen !== 'unit' || !ui.sel || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return;
     if (document.getElementById('view-ox')?.hidden || document.querySelector('dialog[open]')) return; // 다른 탭·로그인 창이 떠 있으면 그쪽 입력이다
     const b = curBook();
     if (!ansMode(b, ui.unit)) return;
     const k = e.key === 'Enter' ? 'ok' : e.key === 'Backspace' ? 'del' : e.key;
-    if (/^([0-9.]|ok|del)$/.test(k)) { e.preventDefault(); keyPress(b, ui.unit, k); }
+    if (/^([0-9.]|ok|del)$/.test(k)) { e.preventDefault(); if (!e.repeat || k === 'del') keyPress(b, ui.unit, k); } // 누르고 있으면 다음 문제까지 채점되지 않게
   });
 
   function answerPad(b, u) {
@@ -886,7 +942,7 @@ export function createOx(ctx) {
       box.append(h('p', { class: 'ox-pad-none' }, '이 문제는 정답이 없어요. 위에서 "표시 찍기"로 기록해요.'));
       return box;
     }
-    const press = (k) => keyPress(b, u, k);
+    const press = (k, e) => padPress(e, selCell, () => keyPress(b, u, k));
     box.append(...[key.kind === 'c' ? choiceKeys(press) : numberKeys(ui.buf, press)].flat());
     return box;
   }
@@ -1010,7 +1066,7 @@ export function createOx(ctx) {
         h('span', null, '푼 날'),
         h('input', {
           type: 'date', value: recDate(), max: ctx.today(),
-          onchange: (e) => { if (e.target.value && e.target.value <= ctx.today()) { ui.date = e.target.value; ctx.rerender(); } },
+          onchange: (e) => { if (e.target.value && e.target.value <= ctx.today()) { ui.date = e.target.value === ctx.today() ? null : e.target.value; ctx.rerender(); } },
         }),
         h('b', null, L.formatDate(recDate()))));
     }
@@ -1020,6 +1076,7 @@ export function createOx(ctx) {
         h('p', null, '학생 계정으로 로그인하면 내 답을 넣어서 자동으로 채점할 수 있어요.'),
         h('button', { class: 'ox-btn', type: 'button', onclick: () => ctx.openStudentLogin() }, '학생 계정 로그인')));
     }
+    if (!ro && timer.on && timer.mode && timerAt().startsWith(`${b}/${u}/`)) ui.mode = timer.mode; // 새로고침해도 시작할 때 방식 그대로
     const answering = ansMode(b, u);
     if (answering && ui.sel && !isKeyed(b, u, ui.sel.step)) ui.sel = null;
     if (!ro && timer.on && timer.key?.startsWith(`${b}/${u}/`) && !timerSel(b, u)) { // 새로고침했으면 재던 문제로
@@ -1196,12 +1253,14 @@ export function createOx(ctx) {
 
   // ---------- 다시 볼 문제 ----------
 
-  function recordAgain(p, res) {
+  function recordAgain(p, res, e) {
+    if (bounced(e)) return; // 줄이 바로 옮겨 가서, 두 번 누르면 두 번째가 그 자리에 온 다음 문제에 찍힌다
+    putAt(e);
     const c = { t: 'mark', book: p.book, unit: p.unit, step: p.step, num: p.num, round: X.nextRound(p), res, date: ctx.today() };
     change([c]);
     const where = `${unitName(p.book, p.unit)} ${stepName(p.book, p.step)} ${p.num}번`;
     ctx.toast(res === 'O' ? `${where}: ○ 이제 목록에서 빠져요.` : `${where}: ${X.MARK[res]} 남겼어요.`, 4000, {
-      label: '되돌리기', fn: () => change([{ ...c, res: null }]),
+      label: '되돌리기', fn: () => { lastPut.at = -1e9; change([{ ...c, res: null }]); },
     });
   }
 
@@ -1259,7 +1318,7 @@ export function createOx(ctx) {
           ro ? null : revealEl(p)),
         ro ? null : h('div', { class: 'ox-rv-btns', role: 'group', 'aria-label': `${p.num}번 다시 본 결과` },
           ['O', 'T', 'X'].map((res) => h('button', {
-            type: 'button', class: `ox-pick p-${res}`, 'aria-label': X.MARK_NAME[res], onclick: () => recordAgain(p, res),
+            type: 'button', class: `ox-pick p-${res}`, 'aria-label': X.MARK_NAME[res], onclick: (e) => recordAgain(p, res, e),
           }, X.MARK[res]))),
         reviewNotes(p)));
     }
@@ -1568,7 +1627,7 @@ export function createOx(ctx) {
         class: 'ox-taskbtn', type: 'button',
         onclick: () => {
           if (m.book) ui.subjects[m.series] = X.parseBook(m.book).subject;
-          Object.assign(ui, { screen: unit ? 'unit' : 'home', unit, from: date, date, series: m.series, draft: null, sel: null, last: null, buf: '', mode: 'ans' });
+          Object.assign(ui, { screen: unit ? 'unit' : 'home', unit, from: date, date: date === ctx.today() ? null : date, series: m.series, draft: null, sel: null, last: null, buf: '', mode: 'ans' });
           ctx.openTab();
         },
       }, unit && autoGrade(m.book, unit) ? '채점하기 ›' : 'O/X 기록 ›'));

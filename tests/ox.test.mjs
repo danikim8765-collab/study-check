@@ -365,3 +365,47 @@ test('문제별 코멘트: 쌓이고, 지우면 빠지고, 문제마다 따로',
   assert.equal(X.cleanNote('  부호 실수\r\n\n\n\n다시  '), '부호 실수\n\n다시');
   assert.equal(X.cleanNote(null), '');
 });
+
+test('다시 볼 문제: 다시 본 뒤 단원에서 또 틀리면 다시 올라오고, ○로 끝난 걸 또 맞히면 안 올라온다', () => {
+  const list = (r0, at0, r1, at1) => X.reviewItems(X.buildIndex({ steps: [[A, 'a1', 1, 5, 1]], marks: [[A, 'a1', 1, 1, 0, r0, '2027-01-04', at0], [A, 'a1', 1, 1, 1, r1, '2027-01-05', at1]] })).map((p) => p.last.res);
+  assert.deepEqual(list('X', 20, 'O', 10), ['X']);
+  assert.deepEqual(list('S', 20, 'O', 10), []);
+  assert.deepEqual(list('S', 20, 'X', 10), ['S']);
+  assert.deepEqual(list('X', 10, 'O', 20), []);
+});
+
+test('할 일의 "2장 풀기"는 종이 장수라 단원으로 보지 않는다, 3장·Ch.3·2~3단원은 단원', () => withRealSbg(() => {
+  for (const t of ['수분감 대수 2장 풀기', '수분감 대수 3장씩']) assert.equal(X.matchUnit(A, t), null);
+  for (const [t, u] of [['수분감 대수 3장', 'a03'], ['수분감 대수 Ch.3', 'a03'], ['ch 3', 'a03'], ['2~3단원', 'a02'], ['lunch 2', null]]) assert.equal(X.matchUnit(A, t), u, t);
+}));
+
+test('앱 코드에 iOS 16.3 이하에서 못 여는 정규식(뒤돌아보기)이 없다', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const dir = new URL('../public/', import.meta.url);
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    const code = readFileSync(new URL(f, dir), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    assert.ok(!/\(\?<[=!]/.test(code), f);
+  }
+});
+
+test('정답 파일: 빈칸·천 단위 쉼표는 번호가 밀리니까 거부', async () => {
+  const { toSql } = await import('../tools/answers.mjs');
+  const sql = (answers) => toSql({ book: A, units: { a1: { 1: { answers } } } }, 1);
+  assert.throws(() => sql(['③', '', '12']), /빈칸/);
+  assert.throws(() => sql('③ 1,234 ①'), /쉼표/);
+  assert.equal(sql('③,12,①').total, 3);
+});
+
+test('정답 고치기: 자동 채점만 다시 채점하고, 손으로 바꾼 표시는 그대로', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { readFileSync } = await import('node:fs');
+  const { toSql } = await import('../tools/answers.mjs');
+  const db = new DatabaseSync(':memory:');
+  db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  const load = (answers) => db.exec(toSql({ book: A, units: { a1: { 1: { answers } } } }, 1).sql);
+  load('③ ③ ③ ③');
+  const add = (n, r, a) => db.prepare("INSERT INTO ox_marks VALUES (?, 'a1', 1, ?, 0, ?, '2027-01-05', 1, ?)").run(A, n, r, a);
+  add(1, 'O', '4'); add(2, 'X', '2'); add(3, 'O', '3'); add(4, 'T', '2');
+  load('③ ② ② ②');
+  assert.deepEqual(db.prepare('SELECT result FROM ox_marks ORDER BY num').all().map((r) => r.result), ['O', 'O', 'X', 'T']);
+});

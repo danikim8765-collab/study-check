@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/logic.test.mjs tests/ox.test.mjs && npm run test:e2e",
-    "test:e2e": "node tests/e2e.mjs",
+    "test:e2e": "node tests/e2e.mjs && node tests/edge.mjs",
     "dev": "wrangler d1 execute study-check --local --file schema.sql && wrangler pages dev",
     "deploy": "wrangler pages deploy"
   },

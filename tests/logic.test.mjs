@@ -128,3 +128,13 @@ test('엑셀 날짜: 시각이 붙은 일련번호는 그날, 숫자로 저장�
   const r = L.parsePlanRows([['날짜', '할 일'], [1.4, 'x']], { today: '2027-01-01' });
   assert.match(r.errors[0], /텍스트/);
 });
+
+test('엑셀: 올해 연도가 잘못 붙은 날짜는 막는다 (2026년 12월에 1/4만 적은 경우)', () => {
+  const rows = (d) => [['날짜', '할 일'], [d, '쎈']];
+  const opt = { today: '2026-12-23' };
+  assert.match(L.parsePlanRows(rows(46026), opt).errors[0], /연도.*2026년 1월 4일/);
+  for (const d of [46391, '1/4', '2027-01-04']) {
+    const r = L.parsePlanRows(rows(d), opt);
+    assert.deepEqual([r.errors, Object.keys(r.days)], [[], ['2027-01-04']]);
+  }
+});

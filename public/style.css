@@ -317,7 +317,7 @@ dialog.sheet h2 { margin: 0 0 8px; font-size: 22px; font-weight: 800; letter-spa
 }
 
 .ox { color: var(--t-text); letter-spacing: -0.01em; padding-bottom: 8px; }
-.ox button { -webkit-tap-highlight-color: transparent; }
+.ox button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; } /* 빠르게 눌러도 화면이 확대되지 않게 */
 .ox-h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; margin: 6px 4px 16px; line-height: 1.3; word-break: keep-all; }
 .ox-section { font-size: 15px; font-weight: 700; color: var(--t-sub); margin: 24px 6px 10px; }
 .ox-note { font-size: 13px; color: var(--t-muted); margin: 14px 6px; line-height: 1.55; word-break: keep-all; }
@@ -585,6 +585,9 @@ body:has(#view-ox:not([hidden]) .ox-dock) .toast { bottom: auto; top: calc(12px 
   font-size: 22px; font-weight: 700; min-height: 50px; font-variant-numeric: tabular-nums;
 }
 .ox-keys.n .ox-key { font-size: 19px; min-height: 44px; }
+/* 객관식·단답형·빈 판의 높이를 같게: 문제 종류가 바뀔 때마다 입력판이 오르내리면 깜빡여 보인다 */
+.ox-pad { min-height: 175px; align-content: start; }
+.ox-keys.c .ox-key { min-height: 140px; }
 .ox-key:active { background: var(--line); transform: scale(.96); }
 .ox-key.del { color: var(--sub); }
 .ox-key.ok { background: var(--primary); color: #fff; font-size: 15px; grid-column: span 2; }
@@ -799,6 +802,7 @@ body.timing { overflow: hidden; }
 .tm-later { border: 0; background: none; color: var(--sub); font-size: 15px; font-weight: 700; min-height: 44px; justify-self: center; padding: 0 20px; }
 .tm .ox-key { min-height: 64px; }
 .tm .ox-keys.n .ox-key { min-height: 52px; }
+.tm .ox-keys.c .ox-key { min-height: 160px; }
 .ox-brushbar.four { grid-template-columns: repeat(4, 1fr); }
 .tm-t { transition: opacity .2s; }
 body.timing .toast { bottom: auto !important; top: calc(76px + env(safe-area-inset-top)) !important; left: 50%; }
