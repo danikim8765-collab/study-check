@@ -309,7 +309,7 @@ export function createOx(ctx) {
           h('span', null, `${st.total}문제 중 ${st.solved}문제 기록`)) : null),
       modeCard(book),
       h('section', { class: 'ox-card flush' },
-        listRow({ title: '다시 볼 문제', sub: `${ser.name}에서 ✕·△·★로 남은 문제`, right: review ? `${review}문제` : '없음', onclick: () => go('review', { filter: ser.id }) }),
+        listRow({ title: '다시 볼 문제', sub: `${ser.name}에서 ✕·△·★로 남은 문제`, right: review ? `${review}문제` : h('span', { class: 'ox-muted' }, '없음'), onclick: () => go('review', { filter: ser.id }) }),
         listRow({ title: '날짜별 기록', sub: '언제 몇 문제 풀었는지', onclick: () => go('days', { filter: ser.id }) })),
       h('div', { class: 'ox-section' }, '단원'),
     );
@@ -1236,18 +1236,21 @@ export function createOx(ctx) {
     return rows.length ? h('div', { class: 'ox-stepnotes' }, h('span', { class: 'ox-stepnotes-h' }, noteIcon('ox-nt-ic'), '코멘트'), rows) : null;
   }
 
-  /** 다시 볼 문제 한 줄에 붙는 코멘트 */
+  /** 다시 볼 문제 한 줄 아래: 코멘트, 정답 보기·코멘트 남기기 버튼 */
   function reviewNotes(p) {
     const list = X.notesOf(idx, p.book, p.unit, p.step, p.num);
     const k = nkey(p.book, p.unit, p.step, p.num);
     const canWrite = !readOnly() && ctx.isStudent();
     const out = [];
     if (list.length) out.push(noteList(p.book, p.unit, p.step, p.num, list));
-    if (canWrite && ui.noteOpen === k) out.push(noteForm(p.book, p.unit, p.step, p.num));
-    else if (canWrite) {
-      out.push(h('button', { type: 'button', class: 'ox-reveal ox-note-add', onclick: () => { ui.noteOpen = k; ctx.rerender(); } },
-        noteIcon('ox-nt-ic'), list.length ? '코멘트 더 남기기' : '코멘트 남기기'));
-    }
+    const writing = canWrite && ui.noteOpen === k;
+    const acts = [
+      readOnly() ? null : revealEl(p),
+      canWrite && !writing ? h('button', { type: 'button', class: 'ox-reveal ox-note-add', onclick: () => { ui.noteOpen = k; ctx.rerender(); } },
+        noteIcon('ox-nt-ic'), list.length ? '코멘트 더 남기기' : '코멘트 남기기') : null,
+    ].filter(Boolean);
+    if (acts.length) out.push(h('div', { class: 'ox-rv-acts' }, acts));
+    if (writing) out.push(noteForm(p.book, p.unit, p.step, p.num));
     return out.length ? h('div', { class: 'ox-rv-notes' }, out) : null;
   }
 
@@ -1314,8 +1317,7 @@ export function createOx(ctx) {
       card.append(h('div', { class: 'ox-rv' },
         h('div', { class: 'ox-rv-main' },
           h('span', { class: 'ox-rv-title' }, `${stepName(p.book, p.step)} · ${p.num}번`, h('span', { class: 'ox-rv-ago' }, days <= 0 ? '오늘' : `${days}일 전`)),
-          historyEl(p),
-          ro ? null : revealEl(p)),
+          historyEl(p)),
         ro ? null : h('div', { class: 'ox-rv-btns', role: 'group', 'aria-label': `${p.num}번 다시 본 결과` },
           ['O', 'T', 'X'].map((res) => h('button', {
             type: 'button', class: `ox-pick p-${res}`, 'aria-label': X.MARK_NAME[res], onclick: (e) => recordAgain(p, res, e),
@@ -1587,6 +1589,22 @@ export function createOx(ctx) {
 
   // ---------- 바깥에 내보내는 것 ----------
 
+  /** 고른 책이 옆으로 밀려 안 보이면 보이는 데까지 민다 (다른 책을 골랐거나 화면이 바뀌었을 때만) */
+  let shownChip = '';
+  function showChip(area) {
+    const on = area.querySelector('.ox-chip.on');
+    const key = on ? `${ui.screen}:${on.textContent}` : '';
+    if (key === shownChip) return;
+    const row = on?.parentElement;
+    if (row && !row.clientWidth) return; // 아직 안 보이는 탭
+    shownChip = key;
+    if (!row) return;
+    const r = on.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    if (r.left < box.left + 16) row.scrollLeft += r.left - box.left - 16;
+    else if (r.right > box.right - 16) row.scrollLeft += r.right - box.right + 16;
+  }
+
   let scrolledSel = '';
   function render(area) {
     const screens = { home: homeScreen, unit: unitScreen, review: reviewScreen, days: daysScreen, edit: editScreen };
@@ -1595,6 +1613,7 @@ export function createOx(ctx) {
     // 통째로 갈아끼우지 않고 바뀐 곳만 고친다 (누를 때마다 깜빡이지 않게)
     morph(area, h('div', null, h('div', { class: `ox ox-${ui.screen}` }, kids)));
     timerSync();
+    showChip(area);
     // 고른 칸이 아래 입력판에 가려지면 위로 올린다 (칸이 바뀌었을 때만: 저장 후 다시 그릴 때 또 움직이지 않게)
     const cur = ui.screen !== 'unit' ? null : noteMode() ? noteSel() : ansMode(curBook(), ui.unit) ? ui.sel : markSel();
     const selKey = cur ? `${ui.mode}:${ui.unit}:${cur.step}:${cur.num}` : '';

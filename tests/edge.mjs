@@ -87,6 +87,24 @@ const cases = {
     await p.click('.tm-chip[aria-label^="4번"]'); const n = await pad();
     await p.click('.tm-chip[aria-label^="5번"]'); assert.equal(await pad(), n, '타이머의 객관식·단답형 판');
   },
+  async layout() { // 아이패드에서도 객관식·단답형 판 높이가 같고, 작은 폰에서 넘치지 않고, 고른 책이 화면 안에 보인다
+    const p = await open();
+    await unit(p, 2);
+    const dock = () => p.evaluate(() => { const r = document.querySelector('.ox-dock').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; });
+    for (const [width, height] of [[1180, 820], [820, 1180], [320, 568]]) {
+      await p.setViewportSize({ width, height });
+      await cell(p, 1, 1); await p.waitForSelector('.ox-pad .ox-keys.c'); const c = await dock();
+      await cell(p, 1, 2); await p.waitForSelector('.ox-pad .ox-keys.n'); assert.deepEqual(await dock(), c, `${width}px 객관식·단답형 판`);
+    }
+    await p.click('.ox-seg.dock button:has-text("코멘트")');
+    const out = () => p.evaluate(() => [...document.querySelectorAll('.ox-dock *')].filter((e) => e.getBoundingClientRect().right > innerWidth).map((e) => e.className));
+    assert.deepEqual(await out(), [], '320px에서 코멘트 판이 화면 밖으로 넘친다');
+    await p.click('.ox-back');
+    await p.click('.ox-chip:has-text("드릴 제로 2")');
+    await p.click('.ox-row:has-text("날짜별 기록")');
+    const chip = await p.locator('.ox-chip.on').boundingBox();
+    assert.ok(chip.x >= 0 && chip.x + chip.width <= 320, '고른 책이 화면 밖에 있다');
+  },
   async quiet() { // 타이머에서 답을 넣고 넘어가면 숫자가 사라졌다 나오지 않는다
     const p = await open();
     await unit(p, 2);
